@@ -686,6 +686,20 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Open item:** the development Azure schema has its own write procedure that I have not seen; it needs the same change before a development run.
 - **Affects:** `subscriber/src/{event,azure,postgres}.rs`, `subscriber/src/handlers/{write_model,read_model}.rs`, `docs/SPEC.md`, the Azure write procedure, `fn_kafka_insert_raw_applied_jobs`, `sp_kafka_apply_committed_records`, the grant script.
 
+## D58: P11 live verification results
+
+- **Status:** `DECIDED` (2026-11-10, results of your own runs; they are `OBSERVED` from the terminals, the Vercel logs and the three databases you pasted).
+- **Checks done:**
+  - A real publish through the gateway: the subscriber connected with `SOURCE_CLIENT_ID=jobs-api-gateway`, the gateway accepted the chunks, and the subscriber received them. No old subscriber was running (you checked `docker ps`).
+  - A full development run (`Increment`, 6 mails) and then a full production run: `Bulk` with `label:jobs-mails-applied-jobs-mails` through the Vercel preview URL (preview variables from Infisical, preview pointing at the production Azure schema and `jobs_data_db`), published 26 chunks of at most 100 records, 2519 records in total. Azure, PostgreSQL `raw_applied_jobs` and `bronze_applied_jobs` each hold 2519 rows, the Azure write operation table and `kafka_write_operation` each hold 26 operations with 2519 rows in total, and `azure_id` equals the Azure `ID` for the newest rows shown (D57 works).
+  - The ids follow the date: the newest mail (2026-11-04) has id 2519 on both sides (the Azure insert and the PostgreSQL function sort by date, ties by `emailId`).
+  - Status events were saved as sequences 1 to 6 per correlation id, Kafka lag was 0, each jobs topic has partition 0 only (so chunk order is kept and the D10 residual risk does not apply while topics have one partition).
+  - Vercel (Hobby plan) function limit: the `Bulk` request for 2519 mails returned 200 `ACCEPTED`. The 26 `correlationId` timestamps span about 16 seconds of publishing, plus the Gmail read time before the first chunk (D2 stays: the route is synchronous).
+  - The subscriber runs in Docker (`cargo docker-build`, `cargo docker-up`) with `.env.production` and holds one WebSocket to the gateway.
+- **Found and fixed during P11:** PostgreSQL ids were in the wrong order and `azure_id` stayed NULL (D57 and the `fn_kafka_insert_raw_applied_jobs` change), the gateway `ack-received` message was logged as a warning, a `Bulk` run with the label typed without `-mails` found 0 mails (a client typo, not a bug).
+- **Still open:** one real `Sync` read (it needs a stored date, now available), and one real `cargo gen-token` consent run, which you chose to skip because the stored token still works.
+- **Affects:** `docs/PLAN.md` P11, no code.
+
 ---
 
 
@@ -706,3 +720,4 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 | O8 | Whether the `drive` OAuth scope is still needed. | Resolved by D14 |
 | O9 | Rust toolchain use. | Resolved by D15 |
 | O10 | Error catalog scope. | Resolved by D19 |
+| O13 | One real `Sync` read and one real `cargo gen-token` consent run. | Open, optional (D58) |
