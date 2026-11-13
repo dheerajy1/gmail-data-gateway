@@ -18,9 +18,9 @@ fn main() {
 
     match task.as_str() {
         "css" => run_css(),
-        "dev" => run_server("development"),
-        "start" => run_built("production", "build-prod"),
-        "preview" => run_built("preview", "build-preview"),
+        "dev" => run_server("development", false),
+        "start" => run_server("production", true),
+        "preview" => run_server("preview", true),
         "build" => run_build("production"),
         "build-preview" => run_build("preview"),
         "dev-subscriber" => run_subscriber("development", false),
@@ -131,8 +131,9 @@ where
     }
 }
 
-// Compiles Tailwind CSS, then builds and runs the development server on the port from the env file
-fn run_server(profile: &str) {
+// Compiles Tailwind CSS, then builds and runs the server on the port from the env file
+// The build runs every time, it finishes at once when nothing changed
+fn run_server(profile: &str, release: bool) {
     let env = load_env(profile);
 
     run_css();
@@ -143,44 +144,7 @@ fn run_server(profile: &str) {
         env.app_env.as_str()
     );
 
-    build_and_run("jobs-api-gateway", false, Some(env.app_port), &[])
-}
-
-// Path of the release binary that the build tasks produce
-fn release_binary() -> PathBuf {
-    let target =
-        env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from);
-
-    target
-        .join("release")
-        .join(format!("main{}", env::consts::EXE_SUFFIX))
-}
-
-// Runs the release binary that a build task made, it never builds anything
-fn run_built(profile: &str, build_task: &str) -> ! {
-    let env = load_env(profile);
-    let binary = release_binary();
-
-    if !binary.is_file() {
-        eprintln!(
-            "No release build found at {}, run `cargo {build_task}` first",
-            binary.display()
-        );
-        exit(1);
-    }
-
-    println!(
-        "-> Loaded .env.{profile} (Port: {}, Mode: {})",
-        env.app_port,
-        env.app_env.as_str()
-    );
-
-    let status = status_or_exit(
-        Command::new(&binary).env("VERCEL_DEV_PORT", env.app_port.to_string()),
-        "Failed to run the release binary",
-    );
-
-    exit_with(status)
+    build_and_run("jobs-api-gateway", release, Some(env.app_port), &[])
 }
 
 // Validates the env file for the profile, compiles Tailwind CSS, then builds in release mode

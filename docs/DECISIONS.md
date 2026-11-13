@@ -2,7 +2,7 @@
 
 Owns the **why** behind material decisions. The current resulting state lives in `SPEC.md`.
 
-Last updated: 2026-11-13
+Last updated: 2026-11-14
 
 ## Status legend
 
@@ -726,6 +726,14 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Status:** `DECIDED` (2026-11-13, you want one name for the same standards in every Rust project).
 - **Decision:** `docs/CODING-STANDARDS.md` and `docs/rust-improvements.md` are the shared files from `recordlog-api-rust`, with rule S8 and improvement I16 added. The jobs-only file that was called `CODING-STANDARDS.md` is now `docs/PROJECT-CONVENTIONS.md`, and its references in `README.md`, `structure.txt`, `DECISIONS.md` and `PLAN.md` are updated. The `.agent/` skills were not changed.
 - **Affects:** `docs/CODING-STANDARDS.md`, `docs/rust-improvements.md`, `docs/PROJECT-CONVENTIONS.md`, `README.md`, `structure.txt`.
+
+## D62: `start` and `preview` build in release mode, then run
+
+- **Status:** `DECIDED` (2026-11-14, you do not want `cargo start` to stop when no build exists, or to run an old build after a code change).
+- **Context:** The first xtask commit took the prebuilt `start` and `preview` from `recordlog-api-rust` (I13, I14). They only run an existing release binary and stop when there is none.
+- **Decision:** `cargo start` (`.env.production`) and `cargo preview` (`.env.preview`) compile the CSS, build in release mode, then run, as they did before. `cargo build-prod` (`.env.production`) and `cargo build-preview` (`.env.preview`) stay as stand-alone build commands. I13 and I14 are not kept: `run_server` takes the release flag again, and `run_built` and `release_binary` are removed. D56 is true again.
+- **Consequences (`OBSERVED`, your run):** after `cargo clean`, `cargo start` built in 4m 04s and then ran, and the second `cargo start` took 0.22s. `cargo preview` and `cargo build-preview` were not run by hand.
+- **Affects:** `xtask/src/main.rs`, `docs/rust-improvements.md`.
 
 ---
 

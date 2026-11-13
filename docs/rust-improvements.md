@@ -211,7 +211,7 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I16 (2026-11-13). I7 is the `jobs-env` crate, and I16 is new there. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15 and I16 (2026-11-13). I7 is the `jobs-env` crate, and I16 is new there. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 
