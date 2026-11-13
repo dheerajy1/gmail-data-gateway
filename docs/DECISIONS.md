@@ -2,7 +2,7 @@
 
 Owns the **why** behind material decisions. The current resulting state lives in `SPEC.md`.
 
-Last updated: 2026-11-08
+Last updated: 2026-11-13
 
 ## Status legend
 
@@ -58,7 +58,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 | D25 | `release.yml` follows the one in `kafka-api-gateway-rust` | `DECIDED` |
 | D26 | Development environment: Linux on an Oracle Cloud ARM server, zsh | `DECIDED` |
 | D27 | The subscriber image is built natively for `linux/arm64` | `ASSUMPTION` (from your command output) |
-| D28 | The 14 coding rules in `CODING-STANDARDS.md` section 15 are approved | `DECIDED` |
+| D28 | The 14 coding rules in `PROJECT-CONVENTIONS.md` section 15 are approved | `DECIDED` |
 | D29 | `statusCode` rename is done in all five related repos | `DECIDED` (done by you, untested) |
 | D30 | Allowed `APP_ENV` values are `development`, `preview` and `production` | `DECIDED` (preview added by you) |
 | D31 | Log format and filter follow `kafka-api-gateway-rust` | `DECIDED` |
@@ -141,7 +141,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Consequences:**
   - We own the OAuth refresh code and the response parsing.
   - `UNKNOWN` until the build phase: the exact endpoints, parameters and error codes must be checked against Google's official documentation before any code is written. Nothing here is verified yet.
-- **Affects:** SPEC, FEATURES, BUILD, CODING-STANDARDS.
+- **Affects:** SPEC, FEATURES, BUILD, PROJECT-CONVENTIONS.
 
 ## D5: `generate-token` ported as an `xtask` command
 
@@ -182,7 +182,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Consequences:**
   - Risk: the recordlog subscriber code was written for 0.8. Any API difference only shows up when you run `cargo check`, because the toolchain cannot be run here.
   - Build phases that touch the subscriber's PostgreSQL code must compare against the kafka gateway's 0.9 usage first.
-- **Affects:** BUILD, PLAN, CODING-STANDARDS.
+- **Affects:** BUILD, PLAN, PROJECT-CONVENTIONS.
 
 ## D9: Logging with `tracing`
 
@@ -193,7 +193,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Consequences:**
   - Adds `tracing` and `tracing-subscriber` (env-filter) to the crates that log.
   - The recordlog subscriber's `println!` lines must be converted when copied.
-- **Affects:** SPEC, BUILD, CODING-STANDARDS.
+- **Affects:** SPEC, BUILD, PROJECT-CONVENTIONS.
 
 ## D10: Chunks are published oldest first
 
@@ -263,7 +263,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - `UNKNOWN` until tried: whether the toolchain can be installed in Claude's environment. Its network allowlist includes `crates.io`, `index.crates.io`, `static.crates.io`, `conda.anaconda.org` and `archive.ubuntu.com`, but not the official Rust installer hosts (`OBSERVED` from the environment configuration).
   - If the install fails, the phase says so explicitly and nothing is described as compiled or tested. Claude then sends the tarball unverified, you run the cargo commands, and errors come back to Claude.
   - This replaces the old saved preference for this project only.
-- **Affects:** BUILD, PLAN, CODING-STANDARDS.
+- **Affects:** BUILD, PLAN, PROJECT-CONVENTIONS.
 
 ## D16: Each phase is delivered as one full-repo tarball
 
@@ -283,7 +283,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Status:** `DECIDED` (2026-11-06)
 - **Context:** Phase size was asked as a number of changes (under 20, 20 to 30, over 30). You said the change counts in your commit rule are descriptions of commit size, not limits, and asked not to hard-code them.
 - **Alternatives:** Capping each phase at under 20 changes (recommended, not chosen).
-- **Decision:** Each phase contains whatever its feature or functionality needs, following the project patterns and `CODING-STANDARDS.md`. No fixed limit on the number of files or changes per phase.
+- **Decision:** Each phase contains whatever its feature or functionality needs, following the project patterns and `PROJECT-CONVENTIONS.md`. No fixed limit on the number of files or changes per phase.
 - **Consequences:**
   - `PLAN.md` cuts phases by feature and dependency order, not by size.
   - The commit message heading tiers (4, 8 or 12 headings by actual change count) still apply to the commit text. This is my reading of your rule (`ASSUMPTION`). Tell me if the tiers should go away too.
@@ -308,7 +308,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Alternatives:** B: port the whole old catalog (not chosen).
 - **Decision:** The Rust catalog contains only entries the code actually uses (listed in `SPEC.md` section 11). New entries are added when a feature needs them.
 - **Consequences:** Less code to maintain and test. A later feature that needs a new code must add its entry in the same phase.
-- **Affects:** SPEC, FEATURES, CODING-STANDARDS.
+- **Affects:** SPEC, FEATURES, PROJECT-CONVENTIONS.
 
 ## D20: The `PROPOSED` items in `SPEC.md` are approved, except the `statusCode` topic
 
@@ -412,15 +412,15 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - `docker/Dockerfile.subscriber` must use base images that exist for arm64 (checked in P10).
 - **Affects:** BUILD, PLAN (P10).
 
-## D28: The 14 coding rules in `CODING-STANDARDS.md` section 15 are approved
+## D28: The 14 coding rules in `PROJECT-CONVENTIONS.md` section 15 are approved
 
 - **Status:** `DECIDED` (2026-11-06)
-- **Context:** `CODING-STANDARDS.md` ended with 14 proposed rules.
+- **Context:** `PROJECT-CONVENTIONS.md` ended with 14 proposed rules.
 - **Decision:** All 14 rules are approved as written.
 - **Consequences:**
   - They apply from phase P1 on.
-  - Other `PROPOSED` items in the body of `CODING-STANDARDS.md` that are not in the list, such as constant-time secret comparison, were not covered by D28 (the constant-time rule was approved later in D35).
-- **Affects:** CODING-STANDARDS, PLAN.
+  - Other `PROPOSED` items in the body of `PROJECT-CONVENTIONS.md` that are not in the list, such as constant-time secret comparison, were not covered by D28 (the constant-time rule was approved later in D35).
+- **Affects:** PROJECT-CONVENTIONS, PLAN.
 
 ## D29: The `statusCode` rename is done in all five related repos
 
@@ -481,7 +481,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Status:** `DECIDED` (2026-11-07). Closes O12.
 - **Context:** A normal comparison stops at the first wrong character, so response time can leak how much of a guess was right.
 - **Decision:** Every comparison of a client secret or token uses a constant-time comparison helper, introduced in P2 with the gate and the API authentication code. Errors still do not leak length or content.
-- **Affects:** `CODING-STANDARDS.md` section 13, SPEC section 4.2, PLAN (P2), `src/middleware/*`.
+- **Affects:** `PROJECT-CONVENTIONS.md` section 13, SPEC section 4.2, PLAN (P2), `src/middleware/*`.
 
 ## D36: P2 includes JWT verification; token signing stays in P3
 
@@ -509,11 +509,11 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Status:** `DECIDED` (2026-11-07). Implements D35.
 - **Context:** Neither `recordlog-api-rust` nor `kafka-api-gateway-rust` has constant-time comparison code or the `subtle` crate (`OBSERVED`). D32 says a crate outside the references needs your approval.
 - **Decision:** P2 adds the `subtle` crate and compares secrets and tokens with it.
-- **Affects:** `Cargo.toml`, `src/middleware/*`, `CODING-STANDARDS.md` section 13.
+- **Affects:** `Cargo.toml`, `src/middleware/*`, `PROJECT-CONVENTIONS.md` section 13.
 
 ## D40: P2 crates and features
 
-- **Status:** `DECIDED` (2026-11-07), under D32 (same version lines as the references). This is the `DECISIONS.md` line that `CODING-STANDARDS.md` section 15, rule 13 asks for.
+- **Status:** `DECIDED` (2026-11-07), under D32 (same version lines as the references). This is the `DECISIONS.md` line that `PROJECT-CONVENTIONS.md` section 15, rule 13 asks for.
 - **Evidence (`OBSERVED`, `recordlog-api-rust/Cargo.toml`):** `jsonwebtoken` 11 with `rust_crypto`, `utoipa` 6, `utoipa-scalar` 0.4 with `axum`, `serde_json` 1 as a normal dependency, `tower-http` 0.6 with `catch-panic` and `cors`.
 - **Decision:** P2 adds exactly these. `serde_json` moves from dev-dependencies to dependencies because the `utoipa` path examples use it. `subtle` 2 comes from D39.
 - **Affects:** `Cargo.toml`.
@@ -547,7 +547,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 
 ## D45: P3 crates
 
-- **Status:** `DECIDED` (2026-11-07), under D32 (same version lines as the references). This is the `DECISIONS.md` line that `CODING-STANDARDS.md` section 15, rule 13 asks for.
+- **Status:** `DECIDED` (2026-11-07), under D32 (same version lines as the references). This is the `DECISIONS.md` line that `PROJECT-CONVENTIONS.md` section 15, rule 13 asks for.
 - **Evidence (`OBSERVED`, `recordlog-api-rust/Cargo.toml`):** `tiberius` 0.12 (`tds73`, `rustls`), `bb8` 0.9, `bb8-tiberius` 0.16 (`with-tokio`, `tds73`, `tls`), `bcrypt` 0.19, `dioxus` 0.7 (`macro`, `html`, `hooks`, `signals`), `dioxus-ssr` 0.7.
 - **Affects:** `Cargo.toml`.
 
@@ -581,7 +581,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - Route: `POST /api/v1/admin/extractMails`, protected by the `Auth` extractor (client headers and bearer token, any role like the old `Auth: true`).
   - Concurrency: groups of 20 run on a `tokio::task::JoinSet`; results are put back in id order. No extra crate.
   - Limit (`PROPOSED`): checked after each group, not each page. Same result list, fewer reads.
-  - Cleaning: same as the old code, so a removed control character leaves no space. The regex builds once; if it ever failed to build, cleaning falls back to removing `char::is_control` characters (no `expect`, `CODING-STANDARDS.md` section 15 rule 5). A unit test checks that it builds.
+  - Cleaning: same as the old code, so a removed control character leaves no space. The regex builds once; if it ever failed to build, cleaning falls back to removing `char::is_control` characters (no `expect`, `PROJECT-CONVENTIONS.md` section 15 rule 5). A unit test checks that it builds.
   - Dates (`PROPOSED`): comment and weekday are dropped before parsing, to match the leniency of JavaScript `Date`. Anything still unreadable drops the mail.
   - Publish: `records.reverse()` then chunks of 100; each chunk gets `Uuid::now_v7()`; the first failure stops the run. The error keeps `KAFKA_GATEWAY_FAILED` and its message gets ` Chunks already published: N of M.` added through the new `ApiError::with_message`.
   - Gateway target: `gateway_target_from_env()` is split out of `post_to_gateway` so the service can pass it to the publisher.
@@ -700,6 +700,33 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Still open:** one real `Sync` read (it needs a stored date, now available), and one real `cargo gen-token` consent run, which you chose to skip because the stored token still works.
 - **Affects:** `docs/PLAN.md` P11, no code.
 
+## D59: The env schema moves into the `jobs-env` crate
+
+- **Status:** `DECIDED` (2026-11-13, you asked for the same small env crate that `recordlog-api-rust` has).
+- **Context:** The env schema and its loader lived in the root crate, so `xtask` had to depend on the whole server only to read the env.
+- **Evidence (`OBSERVED`):** `recordlog-api-rust` has `crates/recordlog-env` for this (`rust-improvements.md`, I7).
+- **Decision:** The new library crate `crates/jobs-env` holds `EnvSchema`, `AppEnv`, the global `env()` and `init()`, `load()`, `from_pairs()` and the error text mapping. The root crate keeps `config::env::{Env, env, init}` as a re-export, so no other code changed. `envy` moved from the root `Cargo.toml` into the new crate.
+- **Consequences:**
+  - `xtask` reads the env through `jobs-env` only. The subscriber still imports it through the root crate.
+  - Both Dockerfiles copy the folder (`COPY crates ./crates`). The Docker images were not built after this change.
+- **Affects:** `Cargo.toml`, `crates/jobs-env`, `src/config/env.rs`, `src/schemas/mod.rs`, `xtask/Cargo.toml`, `docker/Dockerfile`, `docker/Dockerfile.subscriber`.
+
+## D60: `gen-token` and `extract-mails` run from the `jobs-tools` crate
+
+- **Status:** `DECIDED` (2026-11-13, you did not want `xtask` to compile the whole server on every build).
+- **Context:** After D59, `xtask` still depended on the root crate, because `gen-token` (D52) and `extract-mails` (D55) call server code.
+- **Decision:** The new binary crate `crates/jobs-tools` holds `gen_token.rs` and `extract_mails.rs`, moved unchanged, and a small `main.rs` that picks the task from the first argument. The aliases do not change. `xtask` loads and validates the env file as before (production for `gen-token`, development for `extract-mails`), then runs `cargo run --package jobs-tools -- <task> <arguments>`. The tool inherits the env and reads no file.
+- **Consequences:**
+  - `cargo tree -p xtask --prefix none | sort -u | wc -l` prints 75. The count before this change was not measured.
+  - `cargo verify` passes. `cargo extract-mails Full "label:jobs"` printed the usage error from the tool, which shows the hand-over works. A real Gmail read and a real consent run were not repeated.
+- **Affects:** `crates/jobs-tools`, `xtask/src/main.rs`, `xtask/Cargo.toml`, `Cargo.toml`. D52 and D55 now point to `crates/jobs-tools/src/` instead of `xtask/src/`.
+
+## D61: Shared Rust docs, and the old standards file is renamed
+
+- **Status:** `DECIDED` (2026-11-13, you want one name for the same standards in every Rust project).
+- **Decision:** `docs/CODING-STANDARDS.md` and `docs/rust-improvements.md` are the shared files from `recordlog-api-rust`, with rule S8 and improvement I16 added. The jobs-only file that was called `CODING-STANDARDS.md` is now `docs/PROJECT-CONVENTIONS.md`, and its references in `README.md`, `structure.txt`, `DECISIONS.md` and `PLAN.md` are updated. The `.agent/` skills were not changed.
+- **Affects:** `docs/CODING-STANDARDS.md`, `docs/rust-improvements.md`, `docs/PROJECT-CONVENTIONS.md`, `README.md`, `structure.txt`.
+
 ---
 
 
@@ -713,7 +740,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 | O3 | New `extractMails` response shape for several `correlationId`s. | Resolved by D12 |
 | O4 | `CONFLICT`: `recordlog-api-rust` expects `statusCode` in the gateway reply, but `kafka-api-gateway-rust` returned `httpCode`. | Resolved by D21 and D29 (rename done by you) |
 | O11 | Field name in the jobs API's own responses. | Resolved by D22 |
-| O12 | Whether client secrets and tokens are compared in constant time (`CODING-STANDARDS.md` section 13, not part of D28). | Resolved by D35 |
+| O12 | Whether client secrets and tokens are compared in constant time (`PROJECT-CONVENTIONS.md` section 13, not part of D28). | Resolved by D35 |
 | O5 | `OBSERVED`: the kafka gateway `http-publish` request struct has only `topic`, `correlationId` and `value`, with no `deny_unknown_fields`, and uses `correlationId` as the Kafka message key. The old jobs schema allowed optional `key` and `headers`. The Rust jobs client sends only the three fields. | Resolved by evidence, to confirm in SPEC |
 | O6 | Environment variable name (`APP_ENV` vs `NODE_ENV`). | Resolved by D13 |
 | O7 | `OBSERVED`: `.agents/state/checkpoint.md` holds sample content (an `acme-widgets` project), not real project state. | Acceptable, to replace on first save |

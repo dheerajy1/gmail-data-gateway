@@ -1,217 +1,207 @@
-# CODING-STANDARDS.md: jobs-api-gateway-rust
+# Rust Coding Standards
 
-Owns **how code is written** in this repo: structure, naming, errors, comments, dependencies, testing and what counts as done. What to build is in `SPEC.md` and `FEATURES.md`; reasons are in `DECISIONS.md`.
+Living document. A new rule is added each time we find a bad practice during review. Each rule has: the rule, why, bad example, good example, and where it was found.
 
-Last updated: 2026-11-07
+This file is the same in every Rust project of ours (recordlog-api, jobs-api-gateway-rust). Rules that belong to one project only live in that project's own file, for example `PROJECT-CONVENTIONS.md` in jobs-api-gateway-rust.
 
-## How to read this file
+## How to read a rule
 
-| Tag | Meaning |
-| --- | --- |
-| `FACT` | Observed in `recordlog-api-rust` or `kafka-api-gateway-rust` (files read, not run). |
-| `DECIDED` | You decided it. The D-number or your standing rule is named. |
-| `PROPOSED` | My proposal. Not approved, except the 14 numbered rules in section 15 (approved 2026-11-06, D28) and the rules in section 16 (approved 2026-11-07). |
+- **Rule**: one sentence.
+- **Why**: the reasoning, so it can be applied to new cases.
+- **Found in**: file and line where we met it.
 
-A rule tagged `FACT` is the default pattern: copy it unless a `DECIDED` rule says otherwise. Nothing here has been compiled.
+## S1. Borrow first, own only when you must
 
----
+**Rule**: Take `&str`, `&[T]` or a generic `AsRef`/`IntoIterator` in function signatures. Use `String` or `Vec` only when the function must keep the data after the caller's value is gone.
 
-## 1. Principles
+**Why**: Every `String` or `Vec<String>` is a heap allocation. If the data is only read once (for example passed to `Command::args`), the allocation is pure waste. Ownership should follow a real need, not silence the compiler.
 
-1. Follow the reference repos before inventing a pattern (`FACT`: your instruction to model the rewrite on recordlog and kafka).
-2. Match the behavior in `SPEC.md`, not the structure of the old TypeScript code.
-3. Fail loudly at start-up, never silently at run time.
-4. Keep each file about one thing (`FACT`: handler, service and model are separate files).
-5. No unproven claims: a comment, doc or commit never says something compiled or passed unless it did.
+**Bad**
 
-## 2. Workspace and crates
+```rust
+fn package_args(command: &str, package: &str, release: bool) -> Vec<String> {
+    let mut args = vec![command.to_string(), "--package".to_string(), package.to_string()];
+    if release { args.push("--release".to_string()); }
+    args
+}
+```
 
-- Root crate `jobs-api-gateway` is a library plus a binary named `main` at `src/main.rs`; members are `xtask` and later `subscriber` (`FACT`: recordlog layout; crate name is `PROPOSED`).
-- The subscriber depends on the root crate by path and reuses its config, env schema, clients and database code (`FACT`).
-- Edition 2024 (`FACT`), `publish = false` (`FACT`).
-- No `rustfmt.toml`, `clippy.toml` or `rust-toolchain.toml` (`FACT`: none in the references). Default `rustfmt` rules apply.
-- `Cargo.lock` is committed because verify uses `clippy --locked` (`DECIDED`, D24).
-- Lints: `cargo clippy --workspace --all-targets --locked -- -D warnings` must pass with no `allow` added to hide a warning (`DECIDED`, D24 for the command; the no-`allow` rule is `PROPOSED`).
+**Good**
 
-## 3. Module layout
+```rust
+fn package_args<'a>(command: &'a str, package: &'a str, release: bool) -> impl Iterator<Item = &'a str> {
+    [command, "--package", package].into_iter().chain(release.then_some("--release"))
+}
+```
 
-`FACT` from `recordlog-api-rust/src/lib.rs`: `app`, `clients`, `components`, `config`, `db`, `errors`, `features`, `middleware`, `openapi`, `pages`, `schemas`.
+**Found in**: `xtask/src/main.rs` (`package_args`, `run_step`, `run_verify`).
 
-| Module | Holds |
-| --- | --- |
-| `app` | Builds the router and wires middleware |
-| `clients` | Outbound HTTP (gateway, Gmail, Google OAuth) |
-| `config` | The global env accessor |
-| `db` | Azure SQL access and queries |
-| `errors` | `ErrorCode`, catalog, `ApiError`, fallback and panic handling |
-| `features/v1/<feature>/` | One folder per API feature |
-| `middleware` | CORS, gate, authentication |
-| `openapi` | OpenAPI document and error examples |
-| `pages`, `components` | HTML pages and shared layout |
-| `schemas` | Env schema, response envelope, shared request and response types |
+## S2. Never allocate inside a loop if one buffer can be reused
 
-Rules:
-- A feature folder has `mod.rs`, `handler.rs`, `service.rs`, `model.rs` (`FACT`; `auth` also has `jwt.rs`).
-- `handler.rs` exposes `router()` and the route functions and does only HTTP work: extract, validate the shape, call the service, build the response (`FACT`).
-- `service.rs` holds the logic and returns `Result<_, ApiError>` (`FACT`).
-- `model.rs` holds request, response and event types (`FACT`).
-- Handlers never talk to a database or a client directly; they call a service (`FACT`).
-- Jobs-specific code goes in the places listed in `SPEC.md` section 3: `clients/gmail.rs`, `clients/google_oauth.rs`, `db/google_oauth.rs`, `db/jobs.rs`, `features/v1/admin`.
+**Rule**: Create a `Vec` or `String` once before the loop, call `.clear()` at the start of each round, and let the read or write functions fill it. `clear()` empties the contents but keeps the memory.
 
-## 4. Naming and style
+**Why**: An allocation inside a loop is paid on every round. A reused buffer is paid once, so later rounds cost nothing and memory stays flat.
 
-- Rust standard naming: `snake_case` functions and modules, `PascalCase` types, `SCREAMING_SNAKE_CASE` constants (`FACT`).
-- JSON field names are camelCase through `#[serde(rename_all = "camelCase")]` on the type (`FACT`). The status field is `statusCode` (`DECIDED`, D22).
-- Route paths and operation ids: path `/api/v1/admin/extractMails` as in the old API; operation id in `snake_case` such as `admin_extract_mails` (`FACT` pattern from `admin_post_logs`).
-- One statement of intent per function name: `post_to_gateway`, `post_logs` style (`FACT`).
-- Keep imports grouped: external crates first, then `super`, then `crate` (`FACT` pattern); `rustfmt` enforces the layout.
+**Bad**
 
-## 5. Comments
+```rust
+for line in reader.split(b'\n') {
+    let line = String::from_utf8_lossy(&line?).into_owned();
+}
+```
 
-- **Every comment goes on its own line above the code it describes. No trailing comments after code.** (`DECIDED`: your standing rule.)
-- Comments use plain `//` lines in short plain English (`FACT`: the references do this, for example "Builds the error from a catalogue entry").
-- A comment says why or what a function is for. It does not repeat the code line.
-- Where a rule comes from `SPEC.md` or a decision, the comment may name it (`PROPOSED`, example: `// Oldest chunk first, see DECISIONS D10`).
-- No commented-out code is committed (`PROPOSED`).
+**Good**
 
-## 6. Errors
+```rust
+let mut raw = Vec::new();
+loop {
+    raw.clear();
+    if reader.read_until(b'\n', &mut raw)? == 0 { break; }
+    let line = String::from_utf8_lossy(&raw);
+}
+```
 
-- One error type for handlers: `ApiError` (`FACT`).
-- Entries live in a catalog of `const` `CatalogEntry` values grouped by HTTP class in modules such as `unauthorized`, `bad_request`, `not_found`, `internal` (`FACT`).
-- Create an error with `ApiError::from_entry(bad_request::INVALID_INPUT)` or by `?` on a `CatalogEntry` (`FACT`).
-- `ApiError::new(code, text)` only when the text is dynamic, for example the Gmail status (`FACT`).
-- The catalog holds only entries the code uses (`DECIDED`, D19). A new entry is added in the same change that needs it.
-- Messages shown to clients never contain secrets, SQL text, tokens or mail content (`PROPOSED`).
-- The error body is `success`, `statusCode`, `code`, `message`, `error` (`DECIDED`, D22).
-- No `unwrap` and no `expect` in code that runs after start-up. In the recordlog source the only `expect` builds the HTTP client once (`FACT`); the same single exception is allowed (`PROPOSED`).
-- Use `?` to propagate. Map a foreign error to `ApiError` at the boundary where it happens, once (`PROPOSED`).
-- Panics inside handlers are caught and turned into the 500 envelope (`FACT`: `catch-panic` in `tower-http`).
+**Found in**: `xtask/src/quiet.rs` (output reading loop). Applied and checked with `cargo check -p xtask`.
 
-## 7. Configuration
+## S3. A tool that spawns cargo must clean the environment it inherited
 
-- Environment is read once into a global `Env` through `LazyLock` and `env()`; invalid or missing values stop the process at boot (`FACT`: `config/env.rs`).
-- The schema is a serde struct loaded with `envy` and checked with `validator` rules matching `SPEC.md` section 10 (`FACT` approach).
-- Variable names stay exactly as in `.env.example`, including `Google_APPID` (`DECIDED`, D20 approves the `SPEC.md` names).
-- `APP_ENV` selects the environment (`DECIDED`, D13).
-- Never print or log the full env or any secret field. Do not derive `Debug` on a struct that holds secrets without redacting them (`PROPOSED`).
-- Tests set the variables once in a shared helper before the env is first read (`FACT`: `tests/common/mod.rs`).
+**Rule**: When a program started by `cargo run` (such as an xtask) spawns another `cargo` command, remove the variables that `cargo run` set for it: `CARGO_PKG_*`, `CARGO_MANIFEST_*`, `CARGO_CRATE_NAME`, `CARGO_BIN_NAME`, `CARGO_PRIMARY_PACKAGE`.
 
-## 8. HTTP, async and external calls
+**Why**: Build scripts such as the one in `ring` track these variables. If a nested cargo sees different values than a direct cargo, the two keep invalidating each other's cache and every dependency rebuilds.
 
-- `axum` 0.8 router, `tokio` runtime, `tower-http` for CORS and panic catching (`FACT`).
-- One shared `reqwest` client per process, built once with `rustls` (`FACT`: recordlog builds it once). Request timeouts are set explicitly (`PROPOSED`, values `UNKNOWN`).
-- Never block the async runtime: no blocking file or network calls inside `async` code (`PROPOSED`).
-- Gmail pacing follows `SPEC.md` section 5.3: page size 100, 300 ms between pages, groups of 20 with 200 ms between groups.
-- Outbound JSON replies are parsed into typed structs and checked (`statusCode` equals 202 for the gateway, `DECIDED`, D21). An unparsable reply is an error, never a guess.
-- The access gate and authentication run in middleware or extractors, not inside feature code (`FACT`: `middleware/auth.rs` with an `Auth` extractor).
+**How to check**: `CARGO_LOG=cargo::core::compiler::fingerprint=info cargo verify 2>&1 | grep EnvVarChanged`. It names the variable and shows the old and new values.
 
-## 9. Database access
+**Good**
 
-- Azure SQL: `tiberius` through `bb8` and `bb8-tiberius` with `rustls` (`FACT`). The API uses the public login and the subscriber the service login (`SPEC.md` section 10).
-- PostgreSQL in the subscriber: `sqlx` 0.9 (`DECIDED`, D8). The recordlog subscriber is written for 0.8, so every copied query call is compared with the kafka gateway's 0.9 use first.
-- Values go in as parameters, never built into SQL text (`FACT` pattern for procedure inputs; `PROPOSED` as a hard rule).
-- A procedure name from an event must match the allowed pattern and length in `SPEC.md` section 9 before it is used (`FACT` in the old code, kept by D20).
-- Passwords are checked with `bcrypt` only (`DECIDED`, D7). Never log a hash or a password.
-- Database scripts stay unchanged unless an error shows a change is needed (`DECIDED`, D18).
+```rust
+for (key, _) in std::env::vars_os() {
+    if key.as_encoded_bytes().starts_with(b"CARGO_PKG_") {
+        sh.env_remove(&key);
+    }
+}
+```
 
-## 10. Logging, time and data
+**Found in**: `xtask/src/quiet.rs`. Warm `cargo verify` went from about 65s to about 1s.
 
-- Logging uses `tracing` with timestamps in IST (`DECIDED`, D9). Format and level filter are `UNKNOWN` until P1. The kafka gateway is the model (`FACT`).
-- Env errors at boot may be printed to stderr before logging starts (`FACT`: recordlog prints `[env] Validation failed`).
-- Never log tokens, passwords, hashes, the refresh token, secrets, or mail text (`PROPOSED`).
-- Times use `chrono` without default features (`FACT`). IST is the fixed offset +05:30 and dates are written `YYYY-MM-DDTHH:MM:SS+05:30` (`SPEC.md` section 5.3).
-- Identifiers use `uuid` version 7 (`FACT`).
-- Types state what they hold: `String` for text, `Uuid` internally and `String` on the wire only where the contract says so (`PROPOSED`).
+## S4. When you build a new Command from another, copy every setting you need
 
-## 11. Testing
+**Rule**: `Command::get_program()` and `get_args()` return only the program and arguments. Environment changes, working directory and other settings on the old `Command` are not carried over to a new one.
 
-- Integration tests live in `tests/` and use the real router from `app::router()` with test env values and `tower::ServiceExt` (`FACT`). The helper module is `tests/common/mod.rs` (`FACT`).
-- Existing test files in recordlog: `auth`, `auth_extractor`, `cors`, `errors`, `gate`, `health`, `login`, `openapi`, `post_logs` (`FACT`). Jobs follows the same one-file-per-area habit.
-- Recordlog tests do not start a local server: they point outbound URLs at an unreachable address and test the failure paths (`FACT`: no `TcpListener` in `tests/` or `src/`). Success paths of outbound calls therefore have no reference test.
-- For success paths jobs adds small fake servers inside tests, built with `axum` on port 0 so no new dependency is needed (`PROPOSED`). Gmail, Google OAuth and the gateway get one fake each (matches `FEATURES.md` F11).
-- Pure logic (text cleaning, chunking, query building, date formatting) gets unit tests next to the code in `#[cfg(test)]` modules (`PROPOSED`).
-- Tests never use real credentials or real Azure, Gmail or Kafka (`PROPOSED`).
-- A phase that adds behavior adds tests for it in the same phase, using the "Done when" lines in `FEATURES.md` as the checklist (`PROPOSED`).
+**Why**: `cmd.env_remove(...)` in `run_step` was silently ignored because `quiet::run` created a fresh `Command::new("sh")`. Code that looked correct did nothing.
 
-## 12. Dependencies
+**Good**: apply the setting on the `Command` that is actually spawned, or pass the original `Command` through without rebuilding it.
 
-Versions below are the ones in `recordlog-api-rust/Cargo.toml` (`FACT`). They are a starting point: current versions are checked before pinning in P1, because I have not verified that they are still the latest.
+**Found in**: `xtask/src/main.rs` (`run_step`) and `xtask/src/quiet.rs` (`run`).
 
-| Crate | Recordlog version and features | Used for |
-| --- | --- | --- |
-| `axum` | 0.8 | HTTP |
-| `tokio` | 1, `full` | Runtime |
-| `tower` | 0.5 (`util` in dev) | Service helpers, tests |
-| `tower-http` | 0.6, `catch-panic`, `cors` | CORS, panic catching |
-| `vercel_runtime` | 2.4, `axum` | Vercel entry (D1) |
-| `dioxus` and `dioxus-ssr` | 0.7, minimal features | Server-rendered HTML pages |
-| `dotenvy`, `envy` | 0.15, 0.4 | Env loading |
-| `serde`, `serde_json` | 1 | JSON |
-| `validator` | 0.21, `derive` | Env and input rules |
-| `chrono` | 0.4, `clock` only | Time |
-| `tiberius`, `bb8`, `bb8-tiberius` | 0.12, 0.9, 0.16, `rustls` | Azure SQL |
-| `bcrypt` | 0.19 | Password check |
-| `jsonwebtoken` | 11, `rust_crypto` | JWT |
-| `reqwest` | 0.12, `json`, `rustls-tls`, no default features | Outbound HTTP |
-| `uuid` | 1, `v7` | Correlation ids |
-| `utoipa`, `utoipa-scalar` | 6, 0.4 | OpenAPI and its page |
-| `http-body-util` | 0.1 (dev) | Test bodies |
+## S5. Tooling crates must not depend on the application crate
 
-Subscriber (`FACT`): `tokio-tungstenite` 0.28 (`connect`, `rustls-tls-webpki-roots`), `futures-util` 0.3, and `sqlx` (jobs uses 0.9, `DECIDED`, D8).
+**Rule**: A helper crate such as `xtask` depends only on what it really uses. If it needs something that lives in the application crate (for example the env schema), move that thing into a small shared library crate and make both crates depend on it.
 
-Jobs additions (`DECIDED` D9, rest `PROPOSED`): `tracing` and `tracing-subscriber` with the env filter.
+**Why**: A dependency on the application crate brings in its whole dependency tree. Every build of the tool compiles all of it, and the tool rebuilds whenever any application file changes. A small shared crate keeps one source of truth without that cost.
 
-Rules:
-- Prefer `default-features = false` and list only the features used (`FACT` habit).
-- A new crate needs a line in `DECISIONS.md` saying why (`PROPOSED`).
-- Gmail and OAuth use `reqwest` and our own code, not a Google crate (`DECIDED`, D4).
+**How to check**: `cargo tree -p <crate> --prefix none | sort -u | wc -l` counts the unique packages a crate pulls in.
 
-## 13. Security
+**Bad**
 
-- Secrets live only in env files and in Azure; never in source, docs, tests, logs or chat. `.env.*` is ignored by git except `.env.example` (`FACT`).
-- The delivered tarball contains real env files and must not be shared (`DECIDED`, D16).
-- The stored Google refresh token also grants Drive access (`DECIDED`, D14), so handle it as high sensitivity.
-- Compare client secrets and tokens without leaking length or content in errors. Use a constant-time comparison for secrets and tokens (`DECIDED`, D35).
+```toml
+# xtask/Cargo.toml: 358 packages
+[dependencies]
+recordlog-api = { path = ".." }
+```
 
-## 14. Definition of done for a change
+**Good**
 
-A change is done when:
-1. Behavior matches `SPEC.md`, or `SPEC.md` is updated in the same change.
-2. Tests exist for the new behavior (section 11).
-3. Your verify passes: format, check, clippy, test, then `cargo build-prod` (`DECIDED`, D24).
-4. `FEATURES.md` and `DECISIONS.md` reflect what changed.
-5. The commit message follows `BUILD.md` section 9.
+```toml
+# xtask/Cargo.toml: 73 packages
+[dependencies]
+recordlog-env = { path = "../crates/recordlog-env" }
+```
 
-## 15. Approved rules (D28)
+**Related**: an `impl` block must be in the crate that defines the type, so shared logic such as `load()` moves into the shared crate together with the type. In `lib.rs`, keep only the module list and re-exports, and put the code in named files.
 
-You approved these 14 rules on 2026-11-06 (D28). They are tagged `PROPOSED` in the body above because that is where they were first written; this list is the approved set. Any `PROPOSED` item in the body that is not in this list is still not approved.
+**Found in**: `xtask/Cargo.toml`. New crate: `crates/recordlog-env`.
 
-1. No `allow` attributes added to silence a clippy warning.
-2. No commented-out code committed.
-3. Comments may name the `SPEC.md` rule or decision they implement.
-4. No secrets, SQL text or mail content in client-facing errors or in logs; no `Debug` derive on structs holding secrets without redaction.
-5. No `unwrap` or `expect` after start-up, with the single exception of building the shared HTTP client.
-6. Errors from other crates are mapped to `ApiError` once, at the boundary.
-7. Explicit timeouts on every outbound HTTP call (values decided in the phase).
-8. No blocking calls inside async code.
-9. All SQL values passed as parameters, never built into SQL text.
-10. Fake servers built with `axum` on port 0 for Gmail, Google OAuth and the gateway in tests; unit tests next to pure logic.
-11. Tests never touch real credentials or real external services.
-12. Each phase adds the tests for its behavior in the same phase.
-13. A new crate needs a line in `DECISIONS.md`.
-14. Root crate name `jobs-api-gateway`.
+## S6. Use the standard library to merge or capture output, not a shell
 
-## 16. Rules learned from verify runs
+**Rule**: To read a child process's stdout and stderr as one stream, create `std::io::pipe()`, give one clone of the writer to `.stdout(...)` and the other to `.stderr(...)`, and read from the reader. Do not spawn `sh -c '... 2>&1'` for this. After `spawn()`, `drop` the `Command` so its copy of the writer is closed.
 
-Added 2026-11-07 after the first P1 verify. You approved them on 2026-11-07. Each one comes from a real result.
+**Why**: A shell adds a process, depends on `sh` being present, and brings quoting rules. The pipe needs none of that and keeps using the original `Command` with all its settings (S4). If the writer is not dropped, the reader never sees the end of the output and the program hangs.
 
-**Evidence (`OBSERVED`, your output):** Your toolchain is Rust and clippy 1.98.0. `cargo check` passed on the P1 code. `cargo clippy --workspace --all-targets --locked -- -D warnings` failed with `clippy::redundant_guards` in `src/config/env.rs`: a match arm `Some(field) if field == "google_appid"` must be the pattern `Some("google_appid")`. Claude cannot compile in chat (Rust 1.85+ is not installable there), so Claude's code is never clippy-checked before it reaches you.
+**Bad**
 
-1. **Literal patterns, not guards.** In `match` and `if let`, compare against a literal with a pattern (`Some("name")`), never with a guard that only tests equality (`Some(x) if x == "name"`).
-2. **Write for the newest clippy.** The default lint set of clippy 1.98.0 is the target. Claude does not rely on what older clippy accepted.
-3. **Claude self-review before delivery.** Because Claude cannot run clippy, each phase gets a manual pass against the default clippy groups (`style`, `complexity`, `perf`, `correctness`, `suspicious`). The pass looks at: redundant guards, needless borrows and clones, needless `return`, manual `map` or `unwrap_or` patterns, `len() == 0` instead of `is_empty()`, single-arm `match` that should be `if let`, and unused imports and variables. The delivery message says that this pass was done and that it is not a clippy run.
-4. **Verify results are the only proof.** A phase is described as compiled, linted or tested only after you report the output. Until then it is `DELIVERED, NOT VERIFIED`.
-5. **Helpers shared by test files must be used by every test file that declares `mod common`.** This avoids `dead_code` warnings without an `allow` (rule 1 of section 15). A helper used by only one test file goes in that file.
-6. **Tests do not need `Debug` on secret-holding types.** Test code matches on `Result` (`let Ok(x) = ... else { panic!(..) }`) instead of `unwrap_err()`, so `Debug` is never derived on `EnvSchema` (section 15, rule 4).
-7. **`Cargo.lock` is created by your first cargo run.** It is committed in the same phase, because `clippy --locked` needs it.
-8. **Library error text is never assumed to name the variable.** Errors from `envy`, `serde` and `validator` are mapped to a message that names the variable at the boundary (`describe_envy_error`), and each mapping has a test with a real failing value. Evidence (`OBSERVED`, your output): `APP_ENV=staging` gave an `envy` error without the name `app_env`, so `tests/env.rs::app_env_rejects_other_values` failed. A second run showed that `envy` writes the variable name in lowercase for a missing value but in its original case for a parse error, so `Google_APPID` came out as `GOOGLE_APPID`; name mapping therefore compares case-insensitively (checked in the `envy` 0.4.2 source).
+```rust
+let mut sh = Command::new("sh");
+sh.args(["-c", "exec \"$0\" \"$@\" 2>&1"])
+    .arg(command.get_program())
+    .args(command.get_args());
+```
+
+**Good**
+
+```rust
+let (reader, writer) = io::pipe()?;
+command.stdout(writer.try_clone()?).stderr(writer);
+let mut child = command.spawn()?;
+drop(command);
+```
+
+**Needs**: Rust 1.87 or newer.
+
+**Found in**: `xtask/src/quiet.rs` (`run`).
+
+## S7. Panic for bugs, print and exit for mistakes the user can make
+
+**Rule**: Use `panic!`, `.expect(...)` and `.unwrap()` for situations that mean the program itself is wrong. When the cause is outside the program (a missing tool, a missing file, a bad argument), print one clear line with the reason and exit with code 1, or return an error.
+
+**Why**: A panic prints a crash report with a source location and exits with code 101, which tells the user the tool is broken. A clear message tells them what to fix. Printing the underlying error (`{error}`) keeps the real reason visible.
+
+**Bad**
+
+```rust
+let status = Command::new("docker").status().expect("Failed to execute docker");
+```
+
+**Good**
+
+```rust
+let status = command.status().unwrap_or_else(|error| {
+    eprintln!("Failed to execute docker: {error}");
+    exit(1);
+});
+```
+
+**Found in**: `xtask/src/main.rs` (`status_or_exit`, `load_env`).
+
+## S8. Tasks that need application code live in a tools crate, not in xtask
+
+**Rule**: `xtask` only starts other commands (cargo, docker, tailwind) and reads the env through the small env crate. A task that needs application code (database, HTTP clients, services) goes in its own workspace crate, such as `crates/<project>-tools`, and `xtask` runs it with `cargo run --package <project>-tools -- <task>`.
+
+**Why**: S5 keeps `xtask` light, but one task that imports the server brings the whole server tree back into every `xtask` build. A separate crate compiles only when that task runs, and it shares the build cache of the workspace.
+
+**How to check**: `cargo tree -p xtask --prefix none | sort -u | wc -l` stays small.
+
+**Bad**
+
+```toml
+# xtask/Cargo.toml: the whole server tree again
+[dependencies]
+jobs-api-gateway = { path = ".." }
+```
+
+**Good**
+
+```toml
+# xtask/Cargo.toml: 75 packages
+[dependencies]
+jobs-env = { path = "../crates/jobs-env" }
+dotenvy = "0.15"
+```
+
+**Related**: `xtask` loads the env file, and the tool inherits the process env, so the tool never reads a file itself.
+
+**Found in**: jobs-api-gateway-rust, `xtask/src/main.rs` (`run_tool`) and `crates/jobs-tools`.
+
+## Sources
+
+- [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.
+- [The Rust Performance Book, Heap Allocations](https://nnethercote.github.io/perf-book/heap-allocations.html): heap allocations are moderately expensive; profile before removing clones.

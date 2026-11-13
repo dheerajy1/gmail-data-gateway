@@ -205,7 +205,7 @@ xtask/src/               dev, build, docker and gen-token commands
 tests/                   API integration tests with fakes
 public/                  global.css, logo.png, favicon.ico (committed)
 docker/                  Dockerfile, Dockerfile.subscriber, docker-compose.yml
-docs/                    SPEC, PLAN, BUILD, DECISIONS, FEATURES, CODING-STANDARDS
+docs/                    SPEC, PLAN, BUILD, DECISIONS, FEATURES, PROJECT-CONVENTIONS, CODING-STANDARDS, rust-improvements
 ```
 
 ## Troubleshooting

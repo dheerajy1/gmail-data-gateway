@@ -42,7 +42,7 @@ Dependencies: P2 needs P1. P3 needs P2. P4 needs P1. P5 needs P3. P6 needs P4 an
   - Rename `NODE_ENV` to `APP_ENV` in `.env.production` and `.env.development` (D13).
   - Add `.vercelignore` (recordlog has one).
   - Keep `public/global.css` committed.
-- **Entry criteria:** `DECISIONS.md`, `SPEC.md`, `FEATURES.md`, `PLAN.md`, `BUILD.md`, `CODING-STANDARDS.md` exist and are approved. `Cargo.toml` does not exist yet.
+- **Entry criteria:** `DECISIONS.md`, `SPEC.md`, `FEATURES.md`, `PLAN.md`, `BUILD.md`, `PROJECT-CONVENTIONS.md` exist and are approved. `Cargo.toml` does not exist yet.
 - **Exit criteria:**
   - `cargo check` and `cargo test` pass for the workspace (or the phase states they could not run).
   - Start-up fails with a clear message when a variable is missing.
@@ -120,7 +120,7 @@ Dependencies: P2 needs P1. P3 needs P2. P4 needs P1. P5 needs P3. P6 needs P4 an
   - A failure on chunk 2 stops the request, reports the published count and uses `KAFKA_GATEWAY_FAILED`.
 - **Manual checks (yours):** a small `Increment` run against the real mailbox and gateway, after P11's gateway prerequisite. Also the checks moved from P5: a token refresh against your real Google app and a `Sync` read against your real database.
 - **Risk to record:** the measured time of a `Bulk` run on Vercel (D2).
-- **Delivered and verified (2026-11-08):** `reader.rs`, `publisher.rs`, `handler.rs`, the extended `service.rs`, the route, the OpenAPI entry with error examples, `ApiError::with_message`, `gateway_target_from_env`, and the crates `uuid` and `regex` (D48, D49). The only failure in the first run was a test of mine: a request without client headers is redirected to `/login` by the access gate, so the handler never runs. Tests: `tests/extract_read.rs` (fake Gmail), `tests/extract_publish.rs` (fake gateway), `tests/extract_route.rs` (auth and 400 paths), two openapi tests, and unit tests in `reader.rs`. The route has no test that reaches real Gmail or the database (`CODING-STANDARDS.md` section 15 rule 11); the manual checks cover that.
+- **Delivered and verified (2026-11-08):** `reader.rs`, `publisher.rs`, `handler.rs`, the extended `service.rs`, the route, the OpenAPI entry with error examples, `ApiError::with_message`, `gateway_target_from_env`, and the crates `uuid` and `regex` (D48, D49). The only failure in the first run was a test of mine: a request without client headers is redirected to `/login` by the access gate, so the handler never runs. Tests: `tests/extract_read.rs` (fake Gmail), `tests/extract_publish.rs` (fake gateway), `tests/extract_route.rs` (auth and 400 paths), two openapi tests, and unit tests in `reader.rs`. The route has no test that reaches real Gmail or the database (`PROJECT-CONVENTIONS.md` section 15 rule 11); the manual checks cover that.
 - **Commit scope suggestion:** `feat(extract)`.
 
 ## P7: Subscriber: runtime, models, retry

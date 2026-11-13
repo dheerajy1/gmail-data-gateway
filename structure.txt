@@ -59,17 +59,33 @@
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── crates/
+│   ├── jobs-env/
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── env.rs
+│   │       ├── lib.rs
+│   │       └── schema.rs
+│   └── jobs-tools/
+│       ├── Cargo.toml
+│       └── src/
+│           ├── extract_mails.rs
+│           ├── gen_token.rs
+│           └── main.rs
 ├── docker/
 │   ├── Dockerfile
 │   ├── Dockerfile.subscriber
 │   └── docker-compose.yml
 ├── docs/
+│   ├── ARCHITECTURE.MD
 │   ├── BUILD.md
 │   ├── CODING-STANDARDS.md
 │   ├── DECISIONS.md
 │   ├── FEATURES.md
 │   ├── PLAN.md
-│   └── SPEC.md
+│   ├── PROJECT-CONVENTIONS.md
+│   ├── SPEC.md
+│   └── rust-improvements.md
 ├── proj-flowchart.txt
 ├── public/
 │   ├── favicon.ico*
@@ -154,7 +170,6 @@
 │   │   └── render.rs
 │   ├── schemas/
 │   │   ├── auth.rs
-│   │   ├── env.rs
 │   │   ├── mod.rs
 │   │   └── response.rs
 │   ├── security.rs
@@ -203,9 +218,7 @@
 └── xtask/
     ├── Cargo.toml
     └── src/
-        ├── extract_mails.rs
-        ├── gen_token.rs
         ├── main.rs
         └── quiet.rs
 
-42 directories, 165 files
+47 directories, 173 files

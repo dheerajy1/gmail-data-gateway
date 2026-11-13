@@ -1604,8 +1604,8 @@ dependencies = [
  "chrono",
  "dioxus",
  "dioxus-ssr",
- "envy",
  "http-body-util",
+ "jobs-env",
  "jsonwebtoken",
  "regex",
  "reqwest",
@@ -1623,6 +1623,25 @@ dependencies = [
  "uuid",
  "validator",
  "vercel_runtime",
+]
+
+[[package]]
+name = "jobs-env"
+version = "0.1.0"
+dependencies = [
+ "envy",
+ "serde",
+ "validator",
+]
+
+[[package]]
+name = "jobs-tools"
+version = "0.1.0"
+dependencies = [
+ "jobs-api-gateway",
+ "reqwest",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
@@ -3934,10 +3953,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "dotenvy",
- "jobs-api-gateway",
- "reqwest",
- "serde",
- "tokio",
+ "jobs-env",
 ]
 
 [[package]]

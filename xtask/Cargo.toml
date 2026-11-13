@@ -5,8 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-jobs-api-gateway = { path = ".." }
+jobs-env = { path = "../crates/jobs-env" }
 dotenvy = "0.15"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt"] }

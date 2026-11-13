@@ -1,0 +1,219 @@
+# Rust Improvements: reusable checklist
+
+Changes we agreed on in recordlog-api, written so they can be reused on another Rust project. An entry is added only after it is agreed and applied. The same file is kept in every Rust project of ours.
+
+## I1. Borrow arguments instead of copying them (xtask)
+
+**Change**: `package_args` returns `impl Iterator<Item = &str>` instead of `Vec<String>`. `run_step` takes `I: IntoIterator<Item = S>, S: AsRef<OsStr>` instead of `&[String]`. `run_verify` uses `&[&str]` slices instead of `vec!` plus `.to_string()`.
+
+**Why**: `Command::args` only reads the text. Copying every argument into a `String` allocates for nothing.
+
+**Check**: `cargo check -p xtask` passes.
+
+**Rule**: see S1 in the Rust Coding Standards doc.
+
+## I2. Reuse one buffer when reading lines (xtask quiet.rs)
+
+**Before**: `for line in BufReader::new(stdout).split(b'\n')` created a new `Vec<u8>` for every line, then `String::from_utf8_lossy(&line?).into_owned()` copied it into a new `String`. Two heap allocations per line of cargo output.
+
+**After**: `let mut raw = Vec::new();` is created once before a `loop`. Each round calls `raw.clear()` then `reader.read_until(b'\n', &mut raw)?`, and `String::from_utf8_lossy(&raw)` only borrows when the bytes are valid UTF-8. The same memory is reused for every line.
+
+**Detail**: `read_until` keeps the trailing newline, `split` dropped it, so we `raw.pop()` it to keep the output identical. A return of `0` means end of input.
+
+**Why**: allocating inside a loop repeats the cost on every round. Clearing a buffer keeps its memory, so later rounds allocate nothing.
+
+**Check**: `cargo check -p xtask` passes.
+
+**Rule**: see S2 in the Rust Coding Standards doc.
+
+## I3. Return borrowed pieces instead of a new String (xtask quiet.rs)
+
+**Before**: `fn progress_text(plain: &str) -> Option<String>` built `format!("{first} {name}")`, a new `String` for every progress line, only to print it once.
+
+**After**: `fn progress_text(plain: &str) -> Option<(&str, &str)>` returns the two words as borrowed slices of the input line, and the caller prints them with `write!(out, "...{verb} {name}")`. No allocation.
+
+**Detail**: the returned `&str`s live inside `plain`, so the compiler infers they cannot outlive it. No explicit lifetime is needed because there is only one input reference. The unit test now compares with `Some(("Compiling", "ring"))`.
+
+**Check**: `cargo verify` passes, including the 6 xtask tests.
+
+**Rule**: see S1 in the Rust Coding Standards doc.
+
+## I4. Stop `cargo verify` from invalidating the build cache (xtask quiet.rs)
+
+**Problem**: `cargo verify` re-ran `cargo check` in about 8s and `cargo test` in about 54s even when nothing changed, and a plain `cargo check` afterwards recompiled `ring`, `rustls` and `reqwest`.
+
+**Found by**: Dheeraj, who noticed that `cargo verify` stayed slow on a warm cache and refused to accept it as normal.
+
+**Cause**: `cargo xtask` is `cargo run -p xtask`. `cargo run` sets variables such as `CARGO_MANIFEST_DIR` and `CARGO_PKG_NAME` for the xtask process, and every nested `cargo` command inherited them. The build script of `ring` tracks these variables, so a nested cargo and a direct cargo saw different values and kept invalidating each other. Found with `CARGO_LOG=cargo::core::compiler::fingerprint=info cargo verify`, which printed `EnvVarChanged` with the variable name and old and new values.
+
+**Before**: the `sh` command in `quiet::run` inherited the full environment of the xtask process. A first attempt, `cmd.env_remove(...)` in `run_step`, did nothing because `quiet::run` builds a new `Command` and copies only the program and arguments.
+
+**After**: `quiet::run` removes every inherited variable that `cargo run` sets (`CARGO_PKG_*`, `CARGO_MANIFEST_*`, `CARGO_CRATE_NAME`, `CARGO_BIN_NAME`, `CARGO_PRIMARY_PACKAGE`) from the `sh` command before spawning.
+
+**Result**: on a warm cache `cargo verify` went from check 8.6s, clippy 2.3s, test 54s to 0.24s, 0.28s and 0.27s. A plain `cargo check` and `cargo check --workspace --all-targets` after verify stay at about 0.25s.
+
+**Rule**: see S3 and S4 in the Rust Coding Standards doc.
+
+**Still to check**: `run_server` and `run_subscriber` in `main.rs` spawn cargo directly and may inherit the same variables.
+
+## I5. Reuse one String when stripping colour codes (xtask quiet.rs)
+
+**Before**: `fn strip_ansi(line: &str) -> String` created a new `String` for every line of cargo output and the caller threw it away after one use.
+
+**After**: `fn strip_ansi_into(line: &str, plain: &mut String)` clears the caller's `String` and fills it. `quiet::run` creates `let mut plain = String::new();` once before the loop and passes it in each round. After the first few lines the buffer has enough capacity and no further allocation happens.
+
+**Detail**: the `(verb, name)` pair returned by `progress_text` borrows from `plain`. It is used before the next round clears `plain`, so the borrow is valid. The test now checks the buffer after the call.
+
+**Check**: `cargo verify` passes, including the 6 xtask tests.
+
+**Rule**: S2 in the Rust Coding Standards doc (reuse a buffer inside a loop).
+
+## I6. One shared function to clean the cargo environment (xtask main.rs, quiet.rs)
+
+**Before**: the cleanup loop from I4 lived inside `quiet::run`. `run_server` and `run_subscriber` in `main.rs` spawn `cargo run` directly with `Command::new("cargo")` and did not clean the inherited variables, so the dev server could invalidate the build cache the same way `verify` did. This part is not measured yet, it follows from the cause proved in I4.
+
+**After**: the loop moved into `pub fn clean_cargo_env(command: &mut Command)` in `quiet.rs`. `quiet::run`, `run_server` and `run_subscriber` all call it. The dead `cmd.env_remove("CARGO_MANIFEST_DIR")` line in `run_step` was deleted.
+
+**Why**: one rule in one place. If the list of variables ever changes, there is one function to edit.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: S3 and S4 in the Rust Coding Standards doc.
+
+## I7. Move the env schema into a small crate so xtask stops depending on the server (crates/recordlog-env)
+
+**Problem**: `xtask` depended on the whole `recordlog-api` crate only to read `Env` (the validated env schema and its `app_port`). That pulled axum, tokio, reqwest, tiberius, rustls, dioxus and more into every `cargo xtask` build. `cargo tree -p xtask --prefix none | sort -u | wc -l` printed **358** packages.
+
+**Found by**: Dheeraj, who wanted the env schema kept in one place, and the review of the xtask files.
+
+**Before**: `xtask -> recordlog-api (whole server)`, schema in `src/schemas/env.rs`, `load()` in `src/config/env.rs`.
+
+**After**: new library crate `crates/recordlog-env` with `src/schema.rs` (the `EnvSchema` struct), `src/env.rs` (`EnvSchema::load()`) and `src/lib.rs` (module list and `pub use schema::EnvSchema;`). `xtask`, the server and `subscriber` depend on it. The server keeps `config::env::{Env, env, init}`, so no other code changed. `xtask` now depends on `recordlog-env` only, and the same command prints **73** packages.
+
+**Detail**: an `impl EnvSchema` block must live in the crate that defines the struct, so `load()` had to move with the schema. The root workspace lists `crates/recordlog-env` as a member, and both Dockerfiles got `COPY crates ./crates`.
+
+**Check**: `cargo verify` passes. A second `cargo verify` takes about 1s per step. The subscriber Docker image builds (cargo docker-build, 252s). The API docker/Dockerfile has the same COPY crates line but its image was not built.
+
+**Rule**: see S5 in the Rust Coding Standards doc.
+
+## I8. Merge cargo output with std::io::pipe instead of an extra sh process (xtask quiet.rs, main.rs)
+
+**Before**: `quiet::run(command: &Command, ...)` started `sh -c 'exec "$0" "$@" 2>&1'` to merge cargo's stdout and stderr, and rebuilt a new `Command` from `get_program()` and `get_args()`.
+
+**After**: `quiet::run(mut command: Command, ...)` creates `let (pipe_reader, pipe_writer) = io::pipe()?;`, gives `pipe_writer.try_clone()?` to `.stdout(...)` and `pipe_writer` to `.stderr(...)` of the original command, spawns it, and reads from `pipe_reader`. `run_step` passes `cmd` by value.
+
+**Detail**: the `Command` keeps its own copy of the write end of the pipe, so the read loop would never see the end of the output. `drop(command)` right after `spawn()` closes it. Without that line `cargo verify` hangs. `std::io::pipe` is stable since Rust 1.87.
+
+**Why**: one process less, no dependency on `sh`, no shell quoting, and the original `Command` with its settings is the one that runs (rule S4).
+
+**Check**: `cargo verify` passes and finishes, from a clean target and on a warm cache.
+
+**Rule**: see S6 in the Rust Coding Standards doc.
+
+## I9. One helper for the repeated exit with a command's exit code (xtask main.rs)
+
+**Before**: `exit(status.code().unwrap_or(1));` was written five times in `main.rs` (`run_css`, `run_server`, `run_subscriber`, `run_docker`, `clear_docker_logs`).
+
+**After**: `fn exit_with(status: ExitStatus) -> !` holds the line once with a comment that explains why `1` is used (a signal ended the command, so there is no exit code). The five places call `exit_with(status);`.
+
+**Detail**: the return type `!` tells the compiler the function never returns, so code after the call is not needed and the branches of a `match` still agree on their type.
+
+**Why**: a rule written in one place can change in one place.
+
+**Check**: `cargo verify` passes.
+
+## I10. One helper for build then run (xtask main.rs)
+
+**Before**: `run_server` and `run_subscriber` each repeated the same steps: build quietly, create the `cargo run` command, clean the environment, add `--quiet`, run it and exit with its exit code. They differed only in the package name and the `VERCEL_DEV_PORT` variable.
+
+**After**: `fn build_and_run(package: &str, release: bool, port: Option<u16>) -> !` holds those steps once. `run_server` ends with `build_and_run("recordlog-api", release, Some(env.app_port))` and `run_subscriber` with `build_and_run("subscriber", release, None)`.
+
+**Detail**: `Option<u16>` says in the type that the port is optional, and the port is turned into a `String` only when it exists. If cargo cannot start, the program now prints a clear message and exits with code 1, where the old `.expect` panicked with code 101.
+
+**Check**: `cargo verify` passes. `verify` does not run `run_server` or `run_subscriber`, so these two paths need a manual run of `cargo dev` and `cargo dev-subscriber` to be fully confirmed.
+
+## I11. Clear error messages instead of panics for failures the user can cause (xtask main.rs)
+
+**Before**: a missing `tailwindcss`, a missing `docker`, or a missing env file ended in `.expect("...")` or `panic!(...)`. A panic prints a Rust crash report with a source location and exits with code 101, which looks like a bug in the tool.
+
+**After**: `fn status_or_exit(command: &mut Command, failure: &str) -> ExitStatus` runs a command and, if it cannot start, prints `failure: reason` and exits with code 1. `run_css`, `run_docker`, `clear_docker_logs` and `build_and_run` use it. `load_env` prints the file name and the reason and exits with code 1.
+
+**Detail**: the underlying error is now printed too (for example "No such file or directory"), which the old fixed messages left out.
+
+**Check**: `cargo verify` passes. These error paths only run when something is missing, so `verify` does not exercise them.
+
+**Rule**: see S7 in the Rust Coding Standards doc.
+
+## I12. Pass the compose file path to the shell as an argument (xtask main.rs)
+
+**Before**: `clear_docker_logs` built its shell script with `format!` and put the compose file path between single quotes inside it, converted with `.display()`. A path containing a single quote would break the command or run unintended shell code, `.display()` damages paths that are not valid UTF-8, and the Docker log format needed `{{{{` escaping.
+
+**After**: the script is a fixed raw string that reads the path from `"$1"`. The path is added with `.arg(compose_file())` after the `"sh"` placeholder (which becomes `$0`), so it is never parsed as shell code and no lossy conversion happens. The inner command substitution is quoted too.
+
+**Why**: data and code stay separate. Anything that comes from outside the script is passed as an argument, not pasted into the script text.
+
+**Check**: `cargo verify` passes. The `sudo` path is not run by `verify` and was not tested by hand.
+
+## I13. Remove a parameter that never varies (xtask main.rs)
+
+**Before**: `fn run_server(profile: &str, release: bool)` was called only by the `dev` task, always with `false`, because release runs moved to `run_built`.
+
+**After**: `fn run_server(profile: &str)` passes the literal `false` to `build_and_run`. The `dev` task calls `run_server("development")`.
+
+**Why**: a parameter that always has the same value suggests flexibility that does not exist, and makes a reader check every caller. If a second caller appears later, the parameter can come back.
+
+**Check**: `cargo verify` passes.
+
+## I14. Let the caller name the build task instead of guessing it from the profile (xtask main.rs)
+
+**Before**: `run_built(profile)` printed "run `cargo build-...` first" and worked out the name with `if profile == "production" { "prod" } else { profile }`. That ties the message to how the aliases happen to be named and gives a wrong hint for any new profile.
+
+**After**: `run_built(profile: &str, build_task: &str)`. The caller passes the task: `run_built("production", "build-prod")` and `run_built("preview", "build-preview")`. The message names the task to run, for example `build-prod` or `build-preview`.
+
+**Why**: knowledge that belongs to the caller (which task builds this profile) should be passed in, not rebuilt inside the callee with a special case.
+
+**Check**: `cargo verify` passes. The error message path only runs when no release build exists, so `verify` does not run it.
+
+## I15. Comment every function and keep the comments true (xtask main.rs, quiet.rs)
+
+**Before**: `package_args`, `run_step` and `run_verify` had no comment while every other function did, there was no blank line between `run_step` and the comment of `run_server`, and the comment above `progress_text` still said it returns text such as "Compiling ring" although it had returned two separate words since I3.
+
+**After**: each of the three functions has a one-line comment on its own line above it, the blank line is added, and the `progress_text` comment says it returns the verb and the crate name, such as `("Compiling", "ring")`.
+
+**Why**: a comment that describes old behaviour is worse than none. When a change alters what a function returns, its comment is part of the change.
+
+**Check**: `cargo verify` passes. The `quiet.rs` comment edit changes no code.
+
+## I16. Move tasks that need the server into a tools crate (xtask main.rs, crates/jobs-tools)
+
+**Problem**: after I7, `xtask` still depended on the whole `jobs-api-gateway` crate, because `gen-token` and `extract-mails` call server code (the Google OAuth database access and the extract service). Every `xtask` build compiled the server tree.
+
+**Before**: `gen_token.rs` and `extract_mails.rs` lived in `xtask/src` and `xtask/Cargo.toml` depended on `jobs-api-gateway`, `reqwest`, `serde` and `tokio`.
+
+**After**: both files moved unchanged to the new crate `crates/jobs-tools`, with a small `main.rs` that picks the task from the first argument. `xtask` loads and validates the env file, then `run_tool` calls `build_and_run("jobs-tools", ...)`, which passes the task name and the typed arguments after `--`. `xtask` now depends on `jobs-env` and `dotenvy` only.
+
+**Detail**: `build_and_run` got a `program_args` parameter for the arguments after `--`. The tool inherits the env that `xtask` loaded, so it reads no file. The interactive `gen-token` still reads the pasted code from stdin, because the child process inherits it.
+
+**Result**: `cargo tree -p xtask --prefix none | sort -u | wc -l` prints **75**. The count before this change was not measured.
+
+**Check**: `cargo verify` passes: 6 `xtask` tests and 14 `jobs-tools` tests. `gen-token` and `extract-mails` were not run by hand, `verify` does not run them.
+
+**Rule**: see S8 in the Rust Coding Standards doc.
+
+## Summary of the xtask pass
+
+- Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I16.
+- `cargo verify` on a warm cache: about 65s down to about 1s (I4).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5).
+- Processes: the extra `sh` process is gone (I8).
+- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
+
+## Applied in
+
+- recordlog-api: I1 to I15.
+- jobs-api-gateway-rust: I1 to I16 (2026-11-13). I7 is the `jobs-env` crate, and I16 is new there. The Docker images were not built after the `COPY crates ./crates` change.
+
+## Sources
+
+- [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): C-CALLER-CONTROL, C-GENERIC.
+- [The Rust Performance Book, Heap Allocations](https://nnethercote.github.io/perf-book/heap-allocations.html)
