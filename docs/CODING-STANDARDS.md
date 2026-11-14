@@ -259,6 +259,28 @@ fn parse_event(message: Value) {
 
 **Found in**: `subscriber/src/gateway.rs` (`parse_event`).
 
+## S10. Before cloning to call an owning function, look for its borrowed form
+
+**Rule**: When a function takes its argument by value and you only hold a reference, do not clone to bridge the gap before checking whether the library offers a borrowed form. Many do: `&Value` is a serde `Deserializer`, so `T::deserialize(&value)` replaces `serde_json::from_value(value.clone())`.
+
+**Why**: A clone made only to satisfy a signature copies data that nothing needs. A borrowed form reads the data where it is. The compiler cannot warn about this clone, because it is valid code, so it has to be found by reading.
+
+**Bad**
+
+```rust
+let event: Self = serde_json::from_value(payload.clone())?;
+```
+
+**Good**
+
+```rust
+let event = Self::deserialize(payload)?;
+```
+
+**Related**: S9 covers the other case, where the function needs ownership and the caller no longer needs the value.
+
+**Found in**: `subscriber/src/event.rs` (`JobsEvent::parse`).
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.

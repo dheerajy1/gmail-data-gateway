@@ -270,18 +270,44 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S9.
 
+## I20. Read the payload in place instead of cloning it for serde
+
+**Before**: `JobsEvent::parse` took `payload: &Value` and ran `serde_json::from_value(payload.clone())`, because `from_value` takes its `Value` by value. Every event got a temporary copy of the whole tree: array nodes, object keys and any field the struct ignores.
+
+**After**: `Self::deserialize(payload)`. `&Value` is a serde `Deserializer` itself, so the struct is filled straight from the reference. The signature stays `&Value`, so the callers and tests did not change. The error text is the same, so `describe_shape` works as before.
+
+**Detail**: each string is still copied once into the struct, which is needed because the struct owns its strings. Only the temporary tree is gone. The saving is smaller than I18, but this runs on every event.
+
+**Why**: the clone existed only to satisfy an owning API, and a borrowed form of that API exists.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
+## I21. Read the status payload in place too
+
+**Before**: `StatusEvent::parse` in `subscriber/src/status.rs` ran `serde_json::from_value(payload.clone())`, the same clone as I20, on every status event.
+
+**After**: `Self::deserialize(payload)`. The type already derived `Deserialize` and the file already imported it, so this was a one-line change and the signature stayed `&Value`.
+
+**Why**: see I20. Status events are the most frequent events, because each write and read event publishes several of them.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21).
 - Processes: the extra `sh` process is gone (I8).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17, I18 and I19 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17, I18, I19, I20 and I21 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

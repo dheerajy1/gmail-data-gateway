@@ -84,7 +84,7 @@ pub fn describe_shape(error: &serde_json::Error) -> String {
 impl JobsEvent {
     // Validates a payload and returns the event, the error never contains mail content
     pub fn parse(payload: &Value) -> Result<Self, String> {
-        let event: Self = serde_json::from_value(payload.clone())
+        let event = Self::deserialize(payload)
             .map_err(|error| format!("invalid jobs event: {}", describe_shape(&error)))?;
 
         if !is_uuid_v7(&event.correlation_id) {

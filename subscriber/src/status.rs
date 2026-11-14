@@ -81,7 +81,7 @@ pub struct StatusEvent {
 impl StatusEvent {
     // Validates a payload and returns the status event, the error never contains mail content
     pub fn parse(payload: &Value) -> Result<Self, String> {
-        let event: Self = serde_json::from_value(payload.clone())
+        let event = Self::deserialize(payload)
             .map_err(|error| format!("invalid status event: {}", describe_shape(&error)))?;
 
         if !is_uuid_v7(&event.event_id) {
