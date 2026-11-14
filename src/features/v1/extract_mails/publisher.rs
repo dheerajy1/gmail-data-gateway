@@ -62,8 +62,8 @@ async fn publish_chunk(
     };
 
     let request = GatewayPublishRequest {
-        topic: config.topic.to_string(),
-        correlation_id: correlation_id.to_string(),
+        topic: config.topic,
+        correlation_id,
         value: event,
     };
 

@@ -108,7 +108,18 @@ fn clean_text(input: &str) -> String {
         None => input.chars().filter(|c| !c.is_control()).collect(),
     };
 
-    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+    // One String is built in a single pass, with one space between the words
+    let mut cleaned = String::with_capacity(stripped.len());
+
+    for word in stripped.split_whitespace() {
+        if !cleaned.is_empty() {
+            cleaned.push(' ');
+        }
+
+        cleaned.push_str(word);
+    }
+
+    cleaned
 }
 
 // Prepares a Date header for parsing: drops a trailing comment like (UTC) and the weekday, so a wrong weekday does not reject the date

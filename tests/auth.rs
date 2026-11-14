@@ -83,7 +83,7 @@ fn signed_token_has_expected_claims() {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_issuer(&[ISSUER]);
 
-    let decoded = decode::<jobs_api_gateway::features::v1::auth::model::JwtClaims>(
+    let decoded = decode::<jobs_api_gateway::features::v1::auth::model::JwtClaims<'static>>(
         &data.token,
         &DecodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
         &validation,

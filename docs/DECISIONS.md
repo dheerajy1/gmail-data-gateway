@@ -2,7 +2,7 @@
 
 Owns the **why** behind material decisions. The current resulting state lives in `SPEC.md`.
 
-Last updated: 2026-11-14
+Last updated: 2026-11-15
 
 ## Status legend
 
@@ -761,6 +761,16 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - `cargo verify` passed after each change. No behavior changed. The allocation savings are reasoned, not measured.
   - The standards S9, S10 and S11 are in `docs/CODING-STANDARDS.md` with the same numbers as the other project.
 - **Affects:** `subscriber/src/topics.rs`, `subscriber/src/gateway.rs`, `subscriber/src/main.rs`, `subscriber/src/handlers`, `subscriber/src/event.rs`, `subscriber/src/status.rs`, `crates/jobs-env/src/schema.rs`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
+
+## D66: The shared improvements I25 to I34 are applied where they fit
+
+- **Status:** `DECIDED` (2026-11-15, you want the same improvement and standard numbers across your Rust projects, one by one, only where they fit).
+- **Decision:** I26 (borrowed client headers, `NoAuth` is an empty marker), I27 (`Cow` claims, with the new S12), I29, I33 and I34 are applied as in the other project. Three are different here. I28 only drops `Clone` from `ApiUser`, because `login` already lends the hash and needs it for the dummy-hash check (D42). I31 only makes the gateway envelope borrow, because the event was already borrowed. I32 uses `Cow<'static, str>` instead of `&'static str`, because `extract_mails` builds its message at run time. I25 and I30 are skipped (no root `dotenvy`, no log-line validator). Two jobs-only entries are added: I29.1 (the refresh token in `google_oauth.rs`) and I30.1 (`clean_text` without a `Vec`).
+- **Consequences:**
+  - No behavior changed. The allocation savings are reasoned, not measured.
+  - `NoAuth` no longer carries the headers, `JwtClaims`, `GatewayPublishRequest`, `AppHealthData`, `SuccessResponse`, `ErrorResponse` and `ApiError` change shape, and `tests/auth.rs`, `tests/auth_extractor.rs` and `tests/gateway.rs` were adjusted.
+  - The standard S12 is in `docs/CODING-STANDARDS.md` with the same number as the other project.
+- **Affects:** `src/schemas/auth.rs`, `src/schemas/response.rs`, `src/middleware/no_auth.rs`, `src/middleware/auth.rs`, `src/features/v1/auth`, `src/features/v1/health`, `src/features/v1/extract_mails`, `src/clients/kafka_gateway.rs`, `src/errors/api_error.rs`, `src/db`, `tests`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
 
 ---
 

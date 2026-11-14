@@ -83,10 +83,10 @@ fn reply(success: bool, status_code: u16) -> String {
 }
 
 // The request every test publishes
-fn request() -> GatewayPublishRequest<Value> {
+fn request() -> GatewayPublishRequest<'static, Value> {
     GatewayPublishRequest {
-        topic: TOPIC.to_string(),
-        correlation_id: CORRELATION_ID.to_string(),
+        topic: TOPIC,
+        correlation_id: CORRELATION_ID,
         value: json!({ "id": 1, "name": "event" }),
     }
 }

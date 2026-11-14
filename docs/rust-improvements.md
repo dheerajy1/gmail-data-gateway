@@ -336,20 +336,176 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S11.
 
+## I25. Remove the unused `dotenvy` dependency from the root package
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: the root `Cargo.toml` here never listed `dotenvy`. Only `xtask/Cargo.toml` lists it, and `xtask` uses it to load the env files.
+
+**Revisit when**: the root package adds `dotenvy` and nothing in `src/` or `tests/` uses it.
+
+## I26. Borrow the client headers and stop the secret from deriving `Clone`
+
+**Before**: `NoAuthHeaders::new` in `src/schemas/auth.rs` called `.trim().to_string()` on the client id and the client secret. The gate (`server_gate.rs`) and the `NoAuth` extractor both built it, so one gated request made up to 4 heap copies, only to validate and compare. `NoAuth(pub NoAuthHeaders)` wrapped the struct, but the only handler that takes it (`login`) uses `_auth: NoAuth` and never reads it. `NoAuthHeaders` and `NoAuth` derived `Clone` while holding `client_secret`. Neither derived `Debug`.
+
+**After**: `NoAuthHeaders<'a>` holds `&'a str` for both fields and `new` only trims. It derives `Validate` only. `NoAuth` is an empty marker, `pub struct NoAuth;`, and the extractor returns `Ok(Self)`. `credentials_match` takes `&NoAuthHeaders<'_>` and passes the borrowed text to `secrets_match`.
+
+**Detail**: the `<'a>` says the two `&str`s live no longer than the request headers they point into. It is needed because the struct really borrows. The saving is reasoned, not measured: up to 4 small allocations and frees per gated request. `cargo tree` cannot show it.
+
+**Why**: a value that is only read for a moment should be looked at, not copied. A type that holds a secret should not be copyable by accident.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1 and S11.
+
+## I27. Sign tokens from borrowed text with one `Cow` claims struct
+
+**Before**: `sign_token` in `src/features/v1/auth/jwt.rs` built `JwtClaims` with `username.to_string()`, `role.to_string()` and `ISSUER.to_string()`, three heap copies per login, only so the library could write them out as JSON.
+
+**After**: `JwtClaims<'a>` holds `Cow<'a, str>` for `sub`, `role` and `iss`. `sign_token` fills them with `Cow::Borrowed`, so signing copies nothing. `verify_token` returns `JwtClaims<'static>`, which holds owned text read from the token. The `Auth` extractor gets its username with `claims.sub.into_owned()`, which moves the text out without a copy because it is already owned. The tests that build or decode claims use `Cow::Borrowed` and `JwtClaims<'static>`.
+
+**Detail**: the saving is reasoned, not measured: three small allocations and frees per login, next to a `bcrypt` check of about 100 ms. A second borrowed struct was the alternative. It was rejected because the same five fields would live in two places.
+
+**Why**: one struct serves both directions, and the copy happens only where owned text is really needed.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S12.
+
+## I28. Stop `ApiUser` from deriving `Clone`
+
+**Before**: `ApiUser` in `src/db/api_users.rs` derived `Clone` while holding the password hash. Nothing in `src/` or `tests/` cloned it. It has no `Debug`. Unlike the other project, `login` here has no `password_hash.clone()`: it lends the hash with `.as_str()`, because `verify_password` takes `Option<&str>` so a missing user is checked against a dummy hash (D42).
+
+**After**: `ApiUser` has no derives, with a comment saying why. `login` is unchanged. Moving the hash out, as the other project does, would break the dummy-hash path.
+
+**Detail**: no saving is claimed, because no clone existed. The change only removes a derive that nothing used.
+
+**Why**: a type that holds a secret should not be copyable by accident, and a derive nobody uses is only a risk.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S11.
+
+## I29. Pass the username to the database query as a borrowed `&str`
+
+**Before**: `find_api_user` in `src/db/api_users.rs` and `get_password_hash` in `src/db/portal_users.rs` each ran `let username = username.to_string();` and then lent that `String` to the query.
+
+**After**: both functions lend the `&str` they already received. The `.to_string()` line is deleted in both files, and `&[&username]` is unchanged.
+
+**Detail**: the locked `tiberius` 0.12.3 source implements `ToSql` for `&str` as a borrowed `Cow`, so nothing is copied, and the query only reads the value while the call runs. The `.to_string()` calls on the returned columns stay, because `ApiUser` and the portal hash must own their text. The saving is reasoned, not measured: one small heap copy per login, in two functions.
+
+**Why**: a value that is only lent for one call should be lent, not copied first.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I29.1. Pass the refresh token to the database query as a borrowed `&str`
+
+**Before**: `upsert_refresh_token` in `src/db/google_oauth.rs` ran `let refresh_token = refresh_token.to_string();` and then lent that `String` to the procedure call.
+
+**After**: the function lends the `&str` it already received. The `.to_string()` line is deleted and `&[&app_id, &refresh_token]` is unchanged.
+
+**Detail**: the same `tiberius` 0.12.3 check as I29. This is jobs-only because the other project has no Google token procedure. The saving is reasoned, not measured: one small heap copy per saved token, which is a rare tool call.
+
+**Why**: a value that is only lent for one call should be lent, not copied first.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I30. Check a log line without building a `Vec`
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs has no log-line validator. No code here splits a line and reads only its first few parts.
+
+**Revisit when**: jobs adds a validator that splits a line and reads only its first few parts.
+
+## I30.1. Clean mail text without building a `Vec`
+
+**Before**: `clean_text` in `src/features/v1/extract_mails/reader.rs` ended with `stripped.split_whitespace().collect::<Vec<_>>().join(" ")`. It runs for the snippet and for each header value of every mail, so it was an allocation inside a loop.
+
+**After**: one `String` is built with `String::with_capacity(stripped.len())`, and each word is pushed with one space between the words. No `Vec` is built. The result is the same, and the existing `clean_text` tests cover it.
+
+**Detail**: this is jobs-only, because the other project has no mail reader. The saving is reasoned, not measured: one `Vec` allocation per cleaned text. The `stripped` string stays, because the control-character pattern returns a new string.
+
+**Why**: a join that only needs to walk the words once should not store all of them first.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S2.
+
+## I31. Lend the topic and the correlation id to the gateway envelope instead of cloning
+
+**Before**: `GatewayPublishRequest` in `src/clients/kafka_gateway.rs` held `topic: String` and `correlation_id: String`. `publish_chunk` filled them with `.to_string()`, two copies for every published chunk. The event itself (`JobsEvent`, `JobModels`) already held `&str` and a `&[MailRecord]` slice.
+
+**After**: `GatewayPublishRequest<'a, T>` holds `&'a str` for both fields. `publish_chunk` lends `config.topic` and `correlation_id`. `tests/gateway.rs` builds the request with `GatewayPublishRequest<'static, Value>`.
+
+**Detail**: the request only lives until the gateway call ends, and the text it borrows lives longer, so the borrow is short and safe. The saving is reasoned, not measured: two small heap copies per chunk, and a run publishes one chunk per 100 records.
+
+**Why**: data that already lives long enough should be lent to a short-lived message, not copied into it.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I32. Keep the success message borrowed with `Cow`
+
+**Before**: `SuccessResponse::ok` and `SuccessResponse::accepted` in `src/schemas/response.rs` took a `&str`, and the struct stored `message: String` made with `.to_string()`. Most callers pass a fixed text, but `extract_mails` passes a text built at run time with `format!`, so `&'static str` would not compile there.
+
+**After**: `message` is `Cow<'static, str>` and both constructors take `impl Into<Cow<'static, str>>`. A fixed text is borrowed and never copied. The `extract_mails` handler moves `outcome.message` in, so its existing copy is gone too.
+
+**Detail**: this differs from the other project, which uses `&'static str` because all its messages are fixed. The locked `utoipa-gen` 6.0.1 treats `Cow` as a transparent wrapper, so the OpenAPI schema keeps string types. `accepted` has no caller today. The saving is reasoned, not measured: one small heap copy per success response.
+
+**Why**: the normal path only needs borrowed text, and owned text is needed only when a caller builds its own, which is what `Cow` is for.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1 and S12.
+
+## I33. Keep the health status and version as `&'static str`
+
+**Before**: `get_app_health` in `src/features/v1/health/service.rs` built `status: "UP".to_string()` and `version: env!("CARGO_PKG_VERSION").to_string()`. Both texts are fixed when the program is compiled, but `AppHealthData` stored them as `String`.
+
+**After**: `AppHealthData.status` and `AppHealthData.version` are `&'static str`, and `get_app_health` assigns the texts directly. `uptime_ms` is a number, and `timestamp_utc` changes on every call, so that `String` stays.
+
+**Detail**: the two health pages (`healthz.rs`, `healthz_app.rs`) only print these fields, their props need `Clone` and `PartialEq`, which `&'static str` has, and no test builds `AppHealthData`. The saving is reasoned, not measured: two small heap copies per app health request.
+
+**Why**: fixed text should stay borrowed from the program, not be copied into every reply.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I34. Borrow the error catalogue text with `Cow`
+
+**Before**: `ApiError::from_entry` in `src/errors/api_error.rs` ran `.to_string()` on `entry.message` and `entry.error`, two copies of text that already lives for the whole program, on every error response. `ApiError::new` also copied `code.message()`. `ApiError` and `ErrorResponse` stored both texts as `String`.
+
+**After**: `ApiError` and `ErrorResponse` hold `Cow<'static, str>` for `message` and `error`. `from_entry` and `new` use `Cow::Borrowed` for the fixed text. `new` and `with_message` take `impl Into<Cow<'static, str>>`, so a caller can still pass a text built at run time, such as `format!("Gmail API Error ({other})")` or the "Chunks already published" message, which becomes owned. `into_response` moves both fields into `ErrorResponse` without a copy.
+
+**Detail**: the `utoipa-gen` 6.0.1 source treats `Cow` as a transparent wrapper, so the OpenAPI schema keeps string types. The saving is reasoned, not measured: two small heap copies per error response.
+
+**Why**: the normal path only needs borrowed text, and owned text is needed only when a caller builds its own, which is what `Cow` is for.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S12.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34).
 - Processes: the extra `sh` process is gone (I8).
-- Secrets: the env type no longer prints or copies its secrets (I24).
+- Secrets: the env type no longer prints or copies its secrets (I24), and neither do the client headers (I26) or the api user (I28).
 - Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

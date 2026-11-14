@@ -5,8 +5,8 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AppHealthData {
-    pub status: String,
-    pub version: String,
+    pub status: &'static str,
+    pub version: &'static str,
     pub uptime_ms: u64,
     pub timestamp_utc: String,
 }

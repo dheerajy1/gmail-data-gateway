@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode, errors::ErrorKind,
@@ -24,9 +26,9 @@ pub fn sign_token(username: &str, role: &str) -> Result<LoginData, ApiError> {
     let exp = issued_at + TOKEN_LIFETIME_SECONDS;
 
     let claims = JwtClaims {
-        sub: username.to_string(),
-        role: role.to_string(),
-        iss: ISSUER.to_string(),
+        sub: Cow::Borrowed(username),
+        role: Cow::Borrowed(role),
+        iss: Cow::Borrowed(ISSUER),
         iat: issued_at,
         exp,
     };
@@ -48,7 +50,7 @@ pub fn sign_token(username: &str, role: &str) -> Result<LoginData, ApiError> {
 }
 
 // Verifies the signature, issuer and expiry of a token and returns its claims (D36, D38)
-pub fn verify_token(token: &str) -> Result<JwtClaims, ApiError> {
+pub fn verify_token(token: &str) -> Result<JwtClaims<'static>, ApiError> {
     let mut validation = Validation::new(Algorithm::HS256);
 
     validation.set_issuer(&[ISSUER]);
@@ -56,7 +58,7 @@ pub fn verify_token(token: &str) -> Result<JwtClaims, ApiError> {
     // No grace period after expiry
     validation.leeway = 0;
 
-    decode::<JwtClaims>(
+    decode::<JwtClaims<'static>>(
         token,
         &DecodingKey::from_secret(env().jwt_secret.as_bytes()),
         &validation,

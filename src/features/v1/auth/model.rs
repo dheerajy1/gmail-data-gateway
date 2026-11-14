@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
@@ -26,18 +28,19 @@ pub struct LoginData {
 }
 
 // Claims inside the signed token: subject, role, issuer, issue time and expiry (SPEC section 4.3)
+// The text is borrowed when a token is signed and owned when a token is read (S12)
 #[derive(Debug, Serialize, Deserialize)]
-pub struct JwtClaims {
+pub struct JwtClaims<'a> {
     // Api user name, empty when the token has none
     #[serde(default)]
-    pub sub: String,
+    pub sub: Cow<'a, str>,
 
     // Api user role, empty when the token has none
     #[serde(default)]
-    pub role: String,
+    pub role: Cow<'a, str>,
 
     // Issuer of the token
-    pub iss: String,
+    pub iss: Cow<'a, str>,
 
     // Issue time as seconds since the unix epoch, zero when the token has none
     #[serde(default)]

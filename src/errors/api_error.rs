@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use axum::{
     Json,
@@ -12,8 +12,8 @@ use crate::schemas::response::ErrorResponse;
 #[derive(Debug, Clone)]
 pub struct ApiError {
     code: ErrorCode,
-    message: String,
-    error: String,
+    message: Cow<'static, str>,
+    error: Cow<'static, str>,
 }
 
 impl ApiError {
@@ -21,22 +21,23 @@ impl ApiError {
     pub fn from_entry(entry: CatalogEntry) -> Self {
         Self {
             code: entry.code,
-            message: entry.message.to_string(),
-            error: entry.error.to_string(),
+            message: Cow::Borrowed(entry.message),
+            error: Cow::Borrowed(entry.error),
         }
     }
 
     // Builds the error from a code with a custom error text, message comes from the code
-    pub fn new(code: ErrorCode, error: impl Into<String>) -> Self {
+    // A fixed error text is borrowed, a text built at run time becomes owned
+    pub fn new(code: ErrorCode, error: impl Into<Cow<'static, str>>) -> Self {
         Self {
             code,
-            message: code.message().to_string(),
+            message: Cow::Borrowed(code.message()),
             error: error.into(),
         }
     }
 
     // Replaces the message and keeps the code and the error text
-    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+    pub fn with_message(mut self, message: impl Into<Cow<'static, str>>) -> Self {
         self.message = message.into();
 
         self

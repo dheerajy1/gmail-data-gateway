@@ -5,8 +5,6 @@ use crate::{
 
 // Looks up the bcrypt password hash of an active portal user, None when the user does not exist or is not active (D41)
 pub async fn get_password_hash(username: &str) -> Result<Option<String>, ApiError> {
-    let username = username.to_string();
-
     let mut connection = public_pool().get().await.map_err(db_error)?;
 
     let row = connection

@@ -4,7 +4,7 @@ use crate::{
 };
 
 // One active row of the api users table
-#[derive(Clone)]
+// It has no Debug or Clone, because it holds the password hash (S11)
 pub struct ApiUser {
     // Api user name, becomes the token subject
     pub user_name: String,
@@ -18,8 +18,6 @@ pub struct ApiUser {
 
 // Looks up an active api user by name, None when the user does not exist or is not active (D41)
 pub async fn find_api_user(username: &str) -> Result<Option<ApiUser>, ApiError> {
-    let username = username.to_string();
-
     let mut connection = public_pool().get().await.map_err(db_error)?;
 
     let row = connection

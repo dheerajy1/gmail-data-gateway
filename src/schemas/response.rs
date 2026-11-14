@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -7,27 +9,27 @@ use utoipa::ToSchema;
 pub struct SuccessResponse<T: Serialize> {
     pub success: bool,
     pub status_code: u16,
-    pub message: String,
+    pub message: Cow<'static, str>,
     pub data: T,
 }
 
 impl<T: Serialize> SuccessResponse<T> {
-    // Builds a 200 OK envelope around the given data
-    pub fn ok(message: &str, data: T) -> Self {
+    // Builds a 200 OK envelope around the given data, a fixed text is borrowed and a built text is moved in
+    pub fn ok(message: impl Into<Cow<'static, str>>, data: T) -> Self {
         Self {
             success: true,
             status_code: 200,
-            message: message.to_string(),
+            message: message.into(),
             data,
         }
     }
 
-    // Builds a 202 Accepted envelope around the given data
-    pub fn accepted(message: &str, data: T) -> Self {
+    // Builds a 202 Accepted envelope around the given data, a fixed text is borrowed and a built text is moved in
+    pub fn accepted(message: impl Into<Cow<'static, str>>, data: T) -> Self {
         Self {
             success: true,
             status_code: 202,
-            message: message.to_string(),
+            message: message.into(),
             data,
         }
     }
@@ -40,6 +42,6 @@ pub struct ErrorResponse {
     pub success: bool,
     pub status_code: u16,
     pub code: &'static str,
-    pub message: String,
-    pub error: String,
+    pub message: Cow<'static, str>,
+    pub error: Cow<'static, str>,
 }

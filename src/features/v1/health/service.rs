@@ -21,8 +21,8 @@ pub fn mark_started() {
 // Builds the application health data from process state
 pub fn get_app_health() -> AppHealthData {
     AppHealthData {
-        status: "UP".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        status: "UP",
+        version: env!("CARGO_PKG_VERSION"),
         uptime_ms: STARTED_AT.elapsed().as_millis() as u64,
         timestamp_utc: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
     }

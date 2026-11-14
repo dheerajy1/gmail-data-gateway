@@ -316,6 +316,30 @@ impl fmt::Debug for EnvSchema {
 
 **Found in**: `crates/jobs-env/src/schema.rs` (`EnvSchema`).
 
+## S12. When a value is borrowed on one path and owned on another, use `Cow`
+
+**Rule**: if a struct is filled from borrowed text when it is written out and from owned text when it is read in, give its text fields the type `Cow<'a, str>`. `Cow` means "either borrowed or owned". The write path uses `Cow::Borrowed`, so it copies nothing. The read path holds owned text. Call `into_owned` only where a `String` is needed. The same goes for a constructor that takes fixed text most of the time and built text sometimes: take `impl Into<Cow<'static, str>>`.
+
+**Why**: the std docs describe `Cow` as holding borrowed data and cloning it only when ownership or mutation is needed. `into_owned` on a `Cow::Owned` moves the data out without a clone, and `From<&str>` for `Cow` does not allocate. One struct with `Cow` replaces either a copy on every write or a second, borrowed twin of the struct that must be kept in step.
+
+**Bad**
+
+```rust
+pub struct JwtClaims { pub sub: String, pub role: String }
+
+let claims = JwtClaims { sub: username.to_string(), role: role.to_string() };
+```
+
+**Good**
+
+```rust
+pub struct JwtClaims<'a> { pub sub: Cow<'a, str>, pub role: Cow<'a, str> }
+
+let claims = JwtClaims { sub: Cow::Borrowed(username), role: Cow::Borrowed(role) };
+```
+
+**Found in**: `JwtClaims` in `src/features/v1/auth/model.rs`, and `ApiError` and `SuccessResponse`.
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.

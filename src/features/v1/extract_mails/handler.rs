@@ -63,5 +63,5 @@ pub async fn extract_mails(
 
     let outcome = service::extract_mails(&request).await?;
 
-    Ok(Json(SuccessResponse::ok(&outcome.message, outcome.data)))
+    Ok(Json(SuccessResponse::ok(outcome.message, outcome.data)))
 }

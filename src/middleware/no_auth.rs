@@ -12,19 +12,19 @@ use crate::{
 };
 
 // True when the headers carry the configured client id and secret, compared in constant time (D35)
-pub fn credentials_match(headers: &NoAuthHeaders) -> bool {
+pub fn credentials_match(headers: &NoAuthHeaders<'_>) -> bool {
     let env = env();
 
     // Both values are always compared, so the time does not show which one was wrong
-    let id_matches = secrets_match(&headers.client_id, &env.client_id);
-    let secret_matches = secrets_match(&headers.client_secret, &env.client_secret);
+    let id_matches = secrets_match(headers.client_id, &env.client_id);
+    let secret_matches = secrets_match(headers.client_secret, &env.client_secret);
 
     id_matches && secret_matches
 }
 
 // Extractor for client-header endpoints, a handler that takes it only runs with valid client credentials
-#[derive(Clone)]
-pub struct NoAuth(pub NoAuthHeaders);
+// It is an empty marker, no handler reads the credentials after the check
+pub struct NoAuth;
 
 impl<S> FromRequestParts<S> for NoAuth
 where
@@ -59,6 +59,6 @@ where
             return Err(ApiError::from_entry(bad_request::INVALID_HEADER_VALUES));
         }
 
-        Ok(Self(headers))
+        Ok(Self)
     }
 }

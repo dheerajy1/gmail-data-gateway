@@ -147,8 +147,6 @@ pub async fn get_app(app_id: u16) -> Result<GoogleApp, String> {
 // Saves a new refresh token for a Google app through [04spupsertGoogleOAuthToken], returns the app id
 pub async fn upsert_refresh_token(app_id: u16, refresh_token: &str) -> Result<i32, String> {
     let app_id = i32::from(app_id);
-    let refresh_token = refresh_token.to_string();
-
     let mut connection = service_pool()
         .get()
         .await

@@ -70,7 +70,7 @@ where
         }
 
         Ok(Self {
-            username: claims.sub,
+            username: claims.sub.into_owned(),
             role,
         })
     }

@@ -1,5 +1,7 @@
 mod common;
 
+use std::borrow::Cow;
+
 use axum::{
     Json, Router,
     body::Body,
@@ -48,9 +50,9 @@ fn now() -> u64 {
 // Signs a token with the given secret, claims and expiry
 fn token_with(secret: &str, sub: &str, role: &str, iss: &str, exp: u64) -> String {
     let claims = JwtClaims {
-        sub: sub.to_string(),
-        role: role.to_string(),
-        iss: iss.to_string(),
+        sub: Cow::Borrowed(sub),
+        role: Cow::Borrowed(role),
+        iss: Cow::Borrowed(iss),
         iat: now(),
         exp,
     };

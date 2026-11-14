@@ -40,12 +40,12 @@ pub struct GatewayTarget<'a> {
 // Transport envelope sent to the Kafka gateway, the gateway accepts only these three fields
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GatewayPublishRequest<T: Serialize> {
+pub struct GatewayPublishRequest<'a, T: Serialize> {
     // Kafka topic the value is published to
-    pub topic: String,
+    pub topic: &'a str,
 
     // Uuid v7 that follows the event through the pipeline
-    pub correlation_id: String,
+    pub correlation_id: &'a str,
 
     // Event published as the Kafka message value
     pub value: T,
@@ -101,7 +101,7 @@ pub fn gateway_target_from_env() -> GatewayTarget<'static> {
 
 // Publishes one transport envelope to the gateway named in the env and validates its reply
 pub async fn post_to_gateway<T: Serialize>(
-    request: &GatewayPublishRequest<T>,
+    request: &GatewayPublishRequest<'_, T>,
 ) -> Result<GatewayPublishResponse, ApiError> {
     post_to_gateway_at(&gateway_target_from_env(), request).await
 }
@@ -109,7 +109,7 @@ pub async fn post_to_gateway<T: Serialize>(
 // Publishes one transport envelope to the given gateway and validates its reply (SPEC section 7)
 pub async fn post_to_gateway_at<T: Serialize>(
     target: &GatewayTarget<'_>,
-    request: &GatewayPublishRequest<T>,
+    request: &GatewayPublishRequest<'_, T>,
 ) -> Result<GatewayPublishResponse, ApiError> {
     let url = format!(
         "{}/api/v1/http-publish",
