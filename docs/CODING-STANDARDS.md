@@ -230,6 +230,35 @@ recordlog-azure = { path = "../crates/recordlog-azure" }
 
 **Found in**: `subscriber/Cargo.toml`. `env()` and `init()` moved into `crates/recordlog-env`. New crate: `crates/recordlog-azure`.
 
+## S9. If a function must keep or change the data, take it by value and move it
+
+**Rule**: When a function keeps or edits its input, take the input by value and move the parts out of it. Do not take a reference and then call `clone()`, `cloned()` or `to_string()` to get an owned copy. The caller either hands over data it no longer needs, which is a move with no copy, or clones once on purpose.
+
+**Why**: A reference plus a clone means two full copies exist for a while, and the cost grows with the size of the data. Taking ownership puts the question at the call site: does anyone still need the original? A move copies only the small handle (pointer, length, capacity), not the data behind it. S1 is the other side of the same idea: borrow when you only read, own when you keep or edit.
+
+**Bad**
+
+```rust
+fn parse_event(message: &Value) {
+    let mut payload = message.as_object().cloned().unwrap_or_default();
+}
+```
+
+**Good**
+
+```rust
+fn parse_event(message: Value) {
+    let mut payload = match message {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+}
+```
+
+**Related**: A move must come after the last use of anything that borrows from the moved value. Here the log line that reads `correlation_id` had to move above the line that moves `message`. `Map::remove` returns the removed value, so taking a field out moves it as well.
+
+**Found in**: `subscriber/src/gateway.rs` (`parse_event`).
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.

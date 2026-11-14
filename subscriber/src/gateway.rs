@@ -271,7 +271,7 @@ where
             tracing::info!(target: LOG_TARGET, "control subscribed topic={topic}");
         }
         "event" => {
-            let Some(event) = parse_event(&message, transport) else {
+            let Some(event) = parse_event(message, transport) else {
                 return;
             };
 
@@ -305,7 +305,7 @@ where
 }
 
 // Reads the topic, headers, partition and offset out of an event frame, the rest is the payload
-fn parse_event(message: &Value, transport: &Arc<Transport>) -> Option<GatewayEvent> {
+fn parse_event(message: Value, transport: &Arc<Transport>) -> Option<GatewayEvent> {
     let correlation_id = message
         .get("correlationId")
         .and_then(Value::as_str)
@@ -341,13 +341,6 @@ fn parse_event(message: &Value, transport: &Arc<Transport>) -> Option<GatewayEve
         _ => None,
     };
 
-    // The payload is the frame without the control fields
-    let mut payload: Map<String, Value> = message.as_object().cloned().unwrap_or_default();
-
-    for key in ["type", "topic", "headers", "partition", "offset"] {
-        payload.remove(key);
-    }
-
     tracing::info!(
         target: LOG_TARGET,
         "event topic={topic} correlationId={correlation_id} retry={}",
@@ -356,6 +349,16 @@ fn parse_event(message: &Value, transport: &Arc<Transport>) -> Option<GatewayEve
             .map(String::as_str)
             .unwrap_or("0")
     );
+
+    // The payload is the frame without the control fields, moved out of the frame and not copied
+    let mut payload = match message {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    };
+
+    for key in ["type", "topic", "headers", "partition", "offset"] {
+        payload.remove(key);
+    }
 
     Some(GatewayEvent {
         topic,
@@ -416,7 +419,7 @@ mod tests {
             "records": [],
         });
 
-        let Some(event) = parse_event(&message, &transport()) else {
+        let Some(event) = parse_event(message, &transport()) else {
             panic!("event rejected");
         };
 
@@ -438,13 +441,13 @@ mod tests {
     fn parse_event_handles_string_offsets_and_missing_topics() {
         let with_offset = json!({ "type": "event", "topic": "t", "offset": "7" });
 
-        let Some(event) = parse_event(&with_offset, &transport()) else {
+        let Some(event) = parse_event(with_offset, &transport()) else {
             panic!("event rejected");
         };
 
         assert_eq!(event.meta.offset.as_deref(), Some("7"));
 
-        assert!(parse_event(&json!({ "type": "event" }), &transport()).is_none());
-        assert!(parse_event(&json!({ "type": "event", "topic": "" }), &transport()).is_none());
+        assert!(parse_event(json!({ "type": "event" }), &transport()).is_none());
+        assert!(parse_event(json!({ "type": "event", "topic": "" }), &transport()).is_none());
     }
 }

@@ -242,18 +242,32 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S1.
 
+## I18. Move the event frame instead of copying it
+
+**Before**: `parse_event` took `message: &Value` and ran `message.as_object().cloned()`. That deep-copied the whole parsed frame, payload included, for every event. It then removed five small control keys from the copy, and the original was dropped right after.
+
+**After**: `parse_event` takes `message: Value`, `handle_text` passes it without a reference, and the map is moved out with `match message { Value::Object(fields) => fields, _ => Map::new() }`. The five control keys are removed from that same map. The `event ...` log line moved above the move, because `correlation_id` borrows from `message`. The three test calls pass the value without `&`.
+
+**Detail**: the saving is reasoned, not measured. The subscriber was not run with real events, and the copy is plainly a duplicate of the whole frame.
+
+**Why**: a function that keeps and edits data should own it, so no second copy is needed.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S9.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18).
 - Processes: the extra `sh` process is gone (I8).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16 and I17 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17 and I18 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 
