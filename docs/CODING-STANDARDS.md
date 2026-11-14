@@ -201,6 +201,35 @@ dotenvy = "0.15"
 
 **Found in**: jobs-api-gateway-rust, `xtask/src/main.rs` (`run_tool`) and `crates/jobs-tools`.
 
+## S8. Put shared code in the smallest crate that owns it, and never keep two copies
+
+**Rule**: When two crates need the same code, move it into a small library crate named for what it holds, and make both depend on it. If a piece brings heavy dependencies (a database driver), give it its own crate, so a crate that needs only the light part does not pay for the heavy one. Delete the old copy in the same change.
+
+**Why**: Cargo compiles every dependency of every crate you depend on, even if you call one function of it. A global written twice (a `LazyLock` static) is two separate values: two loads, two validations, two pools. One copy in one crate gives one global. The crates of a workspace share one `Cargo.lock` and one `target` directory, so a small shared crate is compiled once for all of them.
+
+**How to check**: `cargo tree -p <crate> --prefix none | sort -u | wc -l` before and after the change.
+
+**Bad**
+
+```toml
+# subscriber/Cargo.toml: 405 packages
+[dependencies]
+recordlog-api = { path = ".." }
+```
+
+**Good**
+
+```toml
+# subscriber/Cargo.toml: 237 packages
+[dependencies]
+recordlog-env = { path = "../crates/recordlog-env" }
+recordlog-azure = { path = "../crates/recordlog-azure" }
+```
+
+**Related**: Delete a file only after every user of it has switched, otherwise the build breaks in between. A one-line `pub use` in the old place (`src/config/env.rs`) keeps old import paths working, so the files that use it need no edit.
+
+**Found in**: `subscriber/Cargo.toml`. `env()` and `init()` moved into `crates/recordlog-env`. New crate: `crates/recordlog-azure`.
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.

@@ -1,4 +1,4 @@
-use jobs_api_gateway::db::azure::service_pool;
+use jobs_azure::service_pool;
 use serde::Deserialize;
 use uuid::Uuid;
 

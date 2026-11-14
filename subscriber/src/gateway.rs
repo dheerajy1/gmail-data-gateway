@@ -1,7 +1,7 @@
 use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use jobs_api_gateway::config::env::env;
+use jobs_env::env;
 use serde_json::{Map, Value, json};
 use tokio::{net::TcpStream, sync::mpsc};
 use tokio_tungstenite::{

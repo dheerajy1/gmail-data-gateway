@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use jobs_api_gateway::{config::env, logging};
+use jobs_env as env;
+use jobs_logging as logging;
 use subscriber::{
     gateway::{self, Backoff, GatewayConfig, GatewayEvent},
     handlers::{

@@ -1598,13 +1598,12 @@ name = "jobs-api-gateway"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bb8",
- "bb8-tiberius",
  "bcrypt",
  "chrono",
  "dioxus",
  "dioxus-ssr",
  "http-body-util",
+ "jobs-azure",
  "jobs-env",
  "jobs-logging",
  "jsonwebtoken",
@@ -1623,6 +1622,16 @@ dependencies = [
  "uuid",
  "validator",
  "vercel_runtime",
+]
+
+[[package]]
+name = "jobs-azure"
+version = "0.1.0"
+dependencies = [
+ "bb8",
+ "bb8-tiberius",
+ "jobs-env",
+ "tiberius",
 ]
 
 [[package]]
@@ -2972,7 +2981,9 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
- "jobs-api-gateway",
+ "jobs-azure",
+ "jobs-env",
+ "jobs-logging",
  "serde",
  "serde_json",
  "sqlx",

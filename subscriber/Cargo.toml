@@ -5,7 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-jobs-api-gateway = { path = ".." }
+jobs-env = { path = "../crates/jobs-env" }
+jobs-logging = { path = "../crates/jobs-logging" }
+jobs-azure = { path = "../crates/jobs-azure" }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 futures-util = "0.3"

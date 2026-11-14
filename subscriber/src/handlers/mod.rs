@@ -1,4 +1,4 @@
-use jobs_api_gateway::config::env::env;
+use jobs_env::env;
 use serde_json::Value;
 
 use crate::{

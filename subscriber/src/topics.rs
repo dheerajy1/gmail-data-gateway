@@ -1,4 +1,4 @@
-use jobs_api_gateway::config::env::env;
+use jobs_env::env;
 
 // Stage a consumed topic belongs to
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

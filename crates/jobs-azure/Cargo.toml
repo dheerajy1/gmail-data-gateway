@@ -1,0 +1,11 @@
+[package]
+name = "jobs-azure"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+jobs-env = { path = "../jobs-env" }
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"] }
+bb8 = "0.9"
+bb8-tiberius = { version = "0.16", default-features = false, features = ["with-tokio", "tds73", "tls"] }

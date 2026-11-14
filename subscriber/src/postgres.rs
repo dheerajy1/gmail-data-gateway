@@ -1,6 +1,6 @@
 use std::{sync::LazyLock, time::Duration};
 
-use jobs_api_gateway::config::env::env;
+use jobs_env::env;
 use serde_json::Value;
 use sqlx::{
     AssertSqlSafe, PgPool, Row,

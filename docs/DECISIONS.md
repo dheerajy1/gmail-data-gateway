@@ -743,6 +743,16 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Consequences:** `cargo verify` passes. No import path changed.
 - **Affects:** `Cargo.toml`, `crates/jobs-logging`, `src/logging.rs`, `docs/rust-improvements.md` (I15.2).
 
+## D64: The subscriber no longer depends on the API crate
+
+- **Status:** `DECIDED` (2026-11-14, you want the subscriber to stop pulling in the whole API stack).
+- **Context:** `subscriber` used only the env, the logger and the Azure service pool from the root crate, but depended on all of it. The env (D59) and the logger (D63) were already in their own crates.
+- **Decision:** The new crate `crates/jobs-azure` holds `AzurePool`, `public_pool` and `service_pool`, moved unchanged except the `env` import. `src/db/azure.rs` is one `pub use` line, so the API files did not change. `subscriber` depends on `jobs-env`, `jobs-logging` and `jobs-azure`. `bb8` and `bb8-tiberius` left the root `Cargo.toml`, and `tiberius` stays for its error type.
+- **Consequences:**
+  - `cargo tree -p subscriber --prefix none | sort -u | wc -l` prints 280. The count before this change was not measured.
+  - `cargo verify` passes. The Docker images were not built after this change.
+- **Affects:** `Cargo.toml`, `crates/jobs-azure`, `src/db/azure.rs`, `subscriber/Cargo.toml`, `subscriber/src`, `docs/rust-improvements.md` (I16), `docs/CODING-STANDARDS.md` (S8).
+
 ---
 
 ## Open items (not decisions)

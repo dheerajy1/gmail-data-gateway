@@ -212,11 +212,25 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Check**: `cargo verify` passes.
 
-**Rule**: see S8 in the Rust Coding Standards doc. S8 is added when I16 is applied.
+**Rule**: see S8 in the Rust Coding Standards doc.
+
+## I16. Move the subscriber off the API crate
+
+**Before**: `subscriber` depended on `jobs-api-gateway` by path, but used only three things from it: `env()` and `init()`, the logger, and `service_pool()`. That pulled in the whole API stack (axum, dioxus, jsonwebtoken and the rest).
+
+**After**: `subscriber` depends on `jobs-env`, `jobs-logging` and the new crate `crates/jobs-azure`, which holds the Azure pools (`AzurePool`, `public_pool`, `service_pool`). `src/db/azure.rs` in the API is now one `pub use` line, so the API files that import it did not change. The root `Cargo.toml` lost `bb8` and `bb8-tiberius`, because the API no longer names them. `tiberius` stays, because two API files use its error type. The six `use jobs_api_gateway::config::env::env;` lines in the subscriber became `use jobs_env::env;`.
+
+**Result**: `cargo tree -p subscriber --prefix none | sort -u | wc -l` prints **280**. The count before this change was not measured.
+
+**Detail**: both Dockerfiles use `COPY crates ./crates`, so the new crate needed no Docker change. The old Azure code in the API became a re-export, so the build never broke in between.
+
+**Check**: `cargo verify` passes after each step.
+
+**Rule**: see S8 in the Rust Coding Standards doc.
 
 ## Summary of the xtask pass
 
-- Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1.
+- Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
 - Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5).
 - Processes: the extra `sh` process is gone (I8).
@@ -225,7 +239,7 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1 and I15.2 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2 and I16 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

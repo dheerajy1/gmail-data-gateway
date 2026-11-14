@@ -1,4 +1,4 @@
-use jobs_api_gateway::config::env::env;
+use jobs_env::env;
 use serde_json::json;
 
 use super::{LOG_TARGET, StageFailure, handle_stage_failure, raw_correlation_id, report};
