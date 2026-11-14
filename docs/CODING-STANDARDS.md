@@ -172,7 +172,7 @@ let status = command.status().unwrap_or_else(|error| {
 
 **Found in**: `xtask/src/main.rs` (`status_or_exit`, `load_env`).
 
-## S8. Tasks that need application code live in a tools crate, not in xtask
+## S7.1. Tasks that need application code live in a tools crate, not in xtask
 
 **Rule**: `xtask` only starts other commands (cargo, docker, tailwind) and reads the env through the small env crate. A task that needs application code (database, HTTP clients, services) goes in its own workspace crate, such as `crates/<project>-tools`, and `xtask` runs it with `cargo run --package <project>-tools -- <task>`.
 

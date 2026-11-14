@@ -66,6 +66,10 @@
 │   │       ├── env.rs
 │   │       ├── lib.rs
 │   │       └── schema.rs
+│   ├── jobs-logging/
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       └── lib.rs
 │   └── jobs-tools/
 │       ├── Cargo.toml
 │       └── src/
@@ -221,4 +225,4 @@
         ├── main.rs
         └── quiet.rs
 
-47 directories, 173 files
+49 directories, 175 files

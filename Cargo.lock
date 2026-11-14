@@ -1606,6 +1606,7 @@ dependencies = [
  "dioxus-ssr",
  "http-body-util",
  "jobs-env",
+ "jobs-logging",
  "jsonwebtoken",
  "regex",
  "reqwest",
@@ -1617,7 +1618,6 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tracing-subscriber",
  "utoipa",
  "utoipa-scalar",
  "uuid",
@@ -1632,6 +1632,15 @@ dependencies = [
  "envy",
  "serde",
  "validator",
+]
+
+[[package]]
+name = "jobs-logging"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

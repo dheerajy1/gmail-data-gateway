@@ -184,7 +184,7 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Check**: `cargo verify` passes. The `quiet.rs` comment edit changes no code.
 
-## I16. Move tasks that need the server into a tools crate (xtask main.rs, crates/jobs-tools)
+## I15.1. Move tasks that need the server into a tools crate (xtask main.rs, crates/jobs-tools)
 
 **Problem**: after I7, `xtask` still depended on the whole `jobs-api-gateway` crate, because `gen-token` and `extract-mails` call server code (the Google OAuth database access and the extract service). Every `xtask` build compiled the server tree.
 
@@ -198,11 +198,25 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Check**: `cargo verify` passes: 6 `xtask` tests and 14 `jobs-tools` tests. `gen-token` and `extract-mails` were not run by hand, `verify` does not run them.
 
-**Rule**: see S8 in the Rust Coding Standards doc.
+**Rule**: see S7.1 in the Rust Coding Standards doc.
+
+## I15.2. Move the logger into its own small crate (crates/jobs-logging)
+
+**Problem**: the logger (`src/logging.rs`) lived in the API crate, so the subscriber and the tools could only use it by depending on the whole API crate. That blocks I16, which moves the subscriber off the API crate.
+
+**Before**: `src/logging.rs` held `init()` and `iso_now_ist()`, and the root `Cargo.toml` listed `tracing-subscriber`.
+
+**After**: the code moved unchanged to the new crate `crates/jobs-logging` (`chrono`, `tracing`, `tracing-subscriber`). `src/logging.rs` is now one `pub use jobs_logging::{init, iso_now_ist};` line, so every old import path (`jobs_api_gateway::logging`) still works. The root `Cargo.toml` lists `jobs-logging` and no longer lists `tracing-subscriber`, because only the logger used it.
+
+**Detail**: the logger is not in `jobs-env`, because `xtask` depends on `jobs-env` and would pull `chrono` and `tracing-subscriber` back in. A separate crate keeps the `xtask` count at 75.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S8 in the Rust Coding Standards doc. S8 is added when I16 is applied.
 
 ## Summary of the xtask pass
 
-- Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I16.
+- Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
 - Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5).
 - Processes: the extra `sh` process is gone (I8).
@@ -211,7 +225,7 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15 and I16 (2026-11-13). I7 is the `jobs-env` crate, and I16 is new there. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1 and I15.2 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

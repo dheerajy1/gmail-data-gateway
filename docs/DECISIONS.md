@@ -724,7 +724,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 ## D61: Shared Rust docs, and the old standards file is renamed
 
 - **Status:** `DECIDED` (2026-11-13, you want one name for the same standards in every Rust project).
-- **Decision:** `docs/CODING-STANDARDS.md` and `docs/rust-improvements.md` are the shared files from `recordlog-api-rust`, with rule S8 and improvement I16 added. The jobs-only file that was called `CODING-STANDARDS.md` is now `docs/PROJECT-CONVENTIONS.md`, and its references in `README.md`, `structure.txt`, `DECISIONS.md` and `PLAN.md` are updated. The `.agent/` skills were not changed.
+- **Decision:** `docs/CODING-STANDARDS.md` and `docs/rust-improvements.md` are the shared files from `recordlog-api-rust`, with rule S7.1 and improvements I15.1 and I15.2 added. The jobs-only file that was called `CODING-STANDARDS.md` is now `docs/PROJECT-CONVENTIONS.md`, and its references in `README.md`, `structure.txt`, `DECISIONS.md` and `PLAN.md` are updated. The `.agent/` skills were not changed.
 - **Affects:** `docs/CODING-STANDARDS.md`, `docs/rust-improvements.md`, `docs/PROJECT-CONVENTIONS.md`, `README.md`, `structure.txt`.
 
 ## D62: `start` and `preview` build in release mode, then run
@@ -735,9 +735,15 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
 - **Consequences (`OBSERVED`, your run):** after `cargo clean`, `cargo start` built in 4m 04s and then ran, and the second `cargo start` took 0.22s. `cargo preview` and `cargo build-preview` were not run by hand.
 - **Affects:** `xtask/src/main.rs`, `docs/rust-improvements.md`.
 
+## D63: The logger lives in the `jobs-logging` crate
+
+- **Status:** `DECIDED` (2026-11-14, you want the subscriber to stop depending on the whole API crate, and it needs the logger).
+- **Context:** The logger (`src/logging.rs`) was in the root crate, so the subscriber and the tools could only use it through the API crate. It is not in `jobs-env`, because `xtask` depends on `jobs-env` and would pull in `chrono` and `tracing-subscriber` again.
+- **Decision:** The new crate `crates/jobs-logging` holds `init()` and `iso_now_ist()`, moved unchanged. `src/logging.rs` is one `pub use` line, so `jobs_api_gateway::logging` still works. The root `Cargo.toml` lists `jobs-logging` and no longer lists `tracing-subscriber`.
+- **Consequences:** `cargo verify` passes. No import path changed.
+- **Affects:** `Cargo.toml`, `crates/jobs-logging`, `src/logging.rs`, `docs/rust-improvements.md` (I15.2).
+
 ---
-
-
 
 ## Open items (not decisions)
 
