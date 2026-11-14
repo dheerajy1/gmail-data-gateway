@@ -753,6 +753,15 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - `cargo verify` passes. The Docker images were not built after this change.
 - **Affects:** `Cargo.toml`, `crates/jobs-azure`, `src/db/azure.rs`, `subscriber/Cargo.toml`, `subscriber/src`, `docs/rust-improvements.md` (I16), `docs/CODING-STANDARDS.md` (S8).
 
+## D65: The remaining improvements from the shared checklist are applied
+
+- **Status:** `DECIDED` (2026-11-14, you want the same improvements as the other Rust project, one by one, only where they fit).
+- **Decision:** The subscriber lends the topics to the gateway (I17), moves the event frame (I18) and the payload into the failure context (I19), and reads event and status payloads in place (I20, I21). `EnvSchema` no longer derives `Clone` and has a hand-written `Debug` that shows only safe fields (I24). I22 is skipped: the original payload must survive for the retry path. I23 is D62.
+- **Consequences:**
+  - `cargo verify` passed after each change. No behavior changed. The allocation savings are reasoned, not measured.
+  - The standards S9, S10 and S11 are in `docs/CODING-STANDARDS.md` with the same numbers as the other project.
+- **Affects:** `subscriber/src/topics.rs`, `subscriber/src/gateway.rs`, `subscriber/src/main.rs`, `subscriber/src/handlers`, `subscriber/src/event.rs`, `subscriber/src/status.rs`, `crates/jobs-env/src/schema.rs`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
+
 ---
 
 ## Open items (not decisions)
