@@ -164,15 +164,19 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Check**: `cargo verify` passes.
 
+**Superseded**: I23 brought the `release: bool` parameter back, because `start` and `preview` now call `run_server` with `true`. This is the case the Why above allowed for.
+
 ## I14. Let the caller name the build task instead of guessing it from the profile (xtask main.rs)
 
 **Before**: `run_built(profile)` printed "run `cargo build-...` first" and worked out the name with `if profile == "production" { "prod" } else { profile }`. That ties the message to how the aliases happen to be named and gives a wrong hint for any new profile.
 
-**After**: `run_built(profile: &str, build_task: &str)`. The caller passes the task: `run_built("production", "build-prod")` and `run_built("preview", "build-preview")`. The message names the task to run, for example `build-prod` or `build-preview`.
+**After**: `run_built(profile: &str, build_task: &str)`. The caller passes the task: `run_built("production", "build-prod")` and `run_built("preview", "build-preview")`. The message is ` run  `cargo {build\_task}`  first `.
 
 **Why**: knowledge that belongs to the caller (which task builds this profile) should be passed in, not rebuilt inside the callee with a special case.
 
 **Check**: `cargo verify` passes. The error message path only runs when no release build exists, so `verify` does not run it.
+
+**Superseded**: I23 deleted `run_built`, so the `build_task` argument is gone. `start` and `preview` now build before they run, so no "run the build task first" message is needed.
 
 ## I15. Comment every function and keep the comments true (xtask main.rs, quiet.rs)
 
@@ -296,18 +300,41 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S10.
 
+## I22. Set the Azure range in place instead of cloning the event
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: here `with_azure_write` takes `&event.payload` and returns a copy of the `Value` with the Azure id range set. That is the one copy the success path needs. The original payload must stay unchanged, because the publish to the read-model topic can fail, and then the failure path (I19) publishes `event.payload` to the retry or dead letter topic. Editing the payload in place would send a stale `azureWrite` field with every retried event. `JobsEvent` also only derives `Deserialize`, so there is no typed event to edit and serialize.
+
+**Revisit when**: the failure path no longer needs the original payload after step 6.
+
+## I23. start and preview build in release mode before they run
+
+**Before**: `cargo start` and `cargo preview` called `run_built`, which only ran `target/release/main`. It stopped with "run `cargo build-prod` first" when the binary was missing, and it could run an old build after the code had changed.
+
+**After**: both call `run_server(profile, true)`. It loads the env file, compiles the CSS, builds in release mode and runs the app on the port from the env file. `dev` calls `run_server("development", false)`. `release_binary` and `run_built` were deleted. `cargo build-prod` and `cargo build-preview` are unchanged stand-alone build commands.
+
+**Detail**: the build step runs every time and finishes at once when nothing changed. By hand, after `cargo clean` the first `cargo start` built in 4m 04s and the second took 0.22s.
+
+**Why**: the command never stops for a missing build and never runs a stale one. `build_and_run` from I10 already does build then run, so `start` and `preview` reuse it.
+
+**Check**: `cargo verify` passes. `cargo start` was run twice by hand. `cargo preview` and `cargo build-preview` were not run by hand.
+
+**Reverses**: I13 (the `release` parameter is needed again, because `start` and `preview` pass `true`) and I14 (`run_built` is gone, so its `build_task` argument is gone).
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
 - Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21).
 - Processes: the extra `sh` process is gone (I8).
+- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17, I18, I19, I20 and I21 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21 and I23 (2026-11-13 and 2026-11-14), I22 skipped. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 
