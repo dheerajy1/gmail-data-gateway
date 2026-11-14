@@ -159,12 +159,8 @@ async fn start(fake: Fake) -> GatewayConfig {
 }
 
 // The three topics the tests subscribe to
-fn topics() -> Vec<String> {
-    vec![
-        "t-write".to_string(),
-        "t-read".to_string(),
-        "t-status".to_string(),
-    ]
+fn topics() -> &'static [&'static str] {
+    &["t-write", "t-read", "t-status"]
 }
 
 // Waits until the condition holds, fails the test after 5 seconds

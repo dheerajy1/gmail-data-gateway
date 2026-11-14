@@ -144,7 +144,7 @@ fn build_request(config: &GatewayConfig) -> Result<Request, String> {
 }
 
 // Connects to the gateway and keeps reconnecting with backoff, runs until the future is dropped
-pub async fn run<F, Fut>(config: GatewayConfig, topics: Vec<String>, handler: F, backoff: Backoff)
+pub async fn run<F, Fut>(config: GatewayConfig, topics: &[&str], handler: F, backoff: Backoff)
 where
     F: Fn(GatewayEvent) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = ()> + Send + 'static,
@@ -163,7 +163,7 @@ where
 
                         tracing::info!(target: LOG_TARGET, "WS connected");
 
-                        run_session(socket, &topics, &handler).await;
+                        run_session(socket, topics, &handler).await;
 
                         tracing::warn!(target: LOG_TARGET, "WS closed");
                     }
@@ -192,7 +192,7 @@ where
 }
 
 // Runs one connection: subscribes, sends queued frames and reads inbound frames until it closes
-async fn run_session<F, Fut>(mut socket: Socket, topics: &[String], handler: &Arc<F>)
+async fn run_session<F, Fut>(mut socket: Socket, topics: &[&str], handler: &Arc<F>)
 where
     F: Fn(GatewayEvent) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = ()> + Send + 'static,

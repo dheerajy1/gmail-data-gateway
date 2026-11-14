@@ -228,18 +228,32 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S8 in the Rust Coding Standards doc.
 
+## I17. Lend the topics to the gateway instead of cloning them
+
+**Before**: `Topics::subscribed()` built a `Vec<String>` by cloning three strings, and `gateway::run` took `topics: Vec<String>`. `run_session` only read the topics to send one subscribe frame each and never kept them.
+
+**After**: `subscribed()` returns `[&str; 3]` that borrows from `Topics`. `run` and `run_session` take `topics: &[&str]`. `main` keeps the array in a variable before the `select!`, so the borrow lives as long as the future that uses it. The test helper `topics()` returns `&'static [&'static str]`, because the tests start `run` with `tokio::spawn`.
+
+**Detail**: the saving is three small allocations, once at boot. The reason to change it is the rule: ownership should follow a real need.
+
+**Why**: a function that only reads its input should borrow it, so the caller decides whether to copy.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17).
 - Processes: the extra `sh` process is gone (I8).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2 and I16 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16 and I17 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

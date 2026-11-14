@@ -36,10 +36,12 @@ async fn main() {
 
     let topics = Arc::new(Topics::from_env());
 
+    let subscribed = topics.subscribed();
+
     tracing::info!(
         target: LOG_TARGET,
         "start topics={}",
-        topics.subscribed().join(",")
+        subscribed.join(",")
     );
 
     let mut terminate = match signal(SignalKind::terminate()) {
@@ -60,7 +62,7 @@ async fn main() {
     tokio::select! {
         _ = gateway::run(
             GatewayConfig::from_env(),
-            topics.subscribed(),
+            &subscribed,
             handler,
             Backoff::STANDARD,
         ) => {}

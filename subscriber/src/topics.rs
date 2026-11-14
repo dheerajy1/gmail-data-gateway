@@ -47,8 +47,8 @@ impl Topics {
     }
 
     // The three topics the subscriber consumes, dead letter topics are only published to
-    pub fn subscribed(&self) -> Vec<String> {
-        vec![self.write.clone(), self.read.clone(), self.status.clone()]
+    pub fn subscribed(&self) -> [&str; 3] {
+        [&self.write, &self.read, &self.status]
     }
 
     // The stage of a consumed topic, None for any other topic
