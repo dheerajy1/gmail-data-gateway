@@ -26,7 +26,7 @@ pub async fn handle_read_model_event(event: GatewayEvent) {
 
     handle_stage_failure(StageFailure {
         stage: "read-model",
-        event: &event,
+        event,
         correlation_id,
         reason,
         message: "Read-model processing failed",

@@ -43,12 +43,12 @@ pub(crate) fn raw_correlation_id(payload: &Value) -> Option<String> {
 }
 
 // Everything the failure path of a write-model or read-model event needs
-pub(crate) struct StageFailure<'a> {
+pub(crate) struct StageFailure {
     // Name of the stage in log lines
     pub stage: &'static str,
 
-    // The event that failed
-    pub event: &'a GatewayEvent,
+    // The event that failed, owned so its payload and offset can be moved into the retry
+    pub event: GatewayEvent,
 
     // Correlation id when it could be read
     pub correlation_id: Option<String>,
@@ -70,7 +70,7 @@ pub(crate) struct StageFailure<'a> {
 }
 
 // Failure path of SPEC section 8.2: FAILED status, retry or dead letter, ACK only after that publish worked
-pub(crate) async fn handle_stage_failure(failure: StageFailure<'_>) {
+pub(crate) async fn handle_stage_failure(failure: StageFailure) {
     let StageFailure {
         stage,
         event,
@@ -110,12 +110,13 @@ pub(crate) async fn handle_stage_failure(failure: StageFailure<'_>) {
         transport: &event.transport,
         stage_topic,
         dlq_topic,
-        payload: event.payload.clone(),
+        // Moved, not cloned: the event is owned here and these two fields are not read again
+        payload: event.payload,
         correlation_id: correlation_id.clone(),
         current_retry_count: retry_count,
         failure_reason: reason,
         original_partition: event.meta.partition,
-        original_offset: event.meta.offset.clone(),
+        original_offset: event.meta.offset,
     })
     .await;
 

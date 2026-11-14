@@ -28,7 +28,7 @@ pub async fn handle_write_model_event(event: GatewayEvent) {
 
     handle_stage_failure(StageFailure {
         stage: "write-model",
-        event: &event,
+        event,
         correlation_id,
         reason,
         message: "Write-model processing failed",

@@ -256,18 +256,32 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S9.
 
+## I19. Move the payload into the failure context instead of cloning it
+
+**Before**: in `handle_stage_failure`, the failure path built `FailureContext` with `event.payload.clone()` and `event.meta.offset.clone()`. `StageFailure` only borrowed the event (`&'a GatewayEvent`), so the payload had to be copied. Nothing read those two fields afterwards. `FailureContext` needs to own the payload, because it is moved into the publish request.
+
+**After**: `StageFailure` owns the event (`event: GatewayEvent`) and lost its lifetime parameter. The write-model and read-model handlers pass `event` instead of `&event`. `payload: event.payload` and `original_offset: event.meta.offset` move the fields out. Moving two fields while `transport: &event.transport` is borrowed is allowed, because they are different fields and `GatewayEvent` has no `Drop`. A comment above the line says why.
+
+**Detail**: this is the rare path, but when Azure is down every event takes it, and each event runs on its own task, so many large payloads were copied at the same moment.
+
+**Why**: a value that is not used again should be moved, not cloned.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S9.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19).
 - Processes: the extra `sh` process is gone (I8).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17 and I18 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I12, I15, I15.1, I15.2, I16, I17, I18 and I19 (2026-11-13 and 2026-11-14). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I13 and I14 were not kept (D62): `cargo start` and `cargo preview` build in release mode before they run, so `run_server` keeps its release flag and `run_built` is gone. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 
