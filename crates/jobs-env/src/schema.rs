@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::Deserialize;
 use validator::Validate;
 
@@ -31,8 +33,8 @@ impl AppEnv {
     }
 }
 
-// All environment variables, no Debug derive because most fields are secrets
-#[derive(Clone, Deserialize, Validate)]
+// Debug is written by hand below and Clone is left out, so a secret is never printed or copied by accident
+#[derive(Deserialize, Validate)]
 pub struct EnvSchema {
     // Application name
     #[validate(length(
@@ -246,4 +248,22 @@ pub struct EnvSchema {
     // Id of the Google app whose refresh token is stored in Azure, read from Google_APPID
     #[validate(range(min = 1, max = 300, message = "Google_APPID must be between 1 and 300"))]
     pub google_appid: u16,
+}
+
+// Shows only fields that are safe to print, secrets and credentials are left out on purpose
+// A new field stays hidden until it is added here
+impl fmt::Debug for EnvSchema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvSchema")
+            .field("app_name", &self.app_name)
+            .field("app_env", &self.app_env)
+            .field("app_port", &self.app_port)
+            .field("azure_db_server", &self.azure_db_server)
+            .field("azure_db_database", &self.azure_db_database)
+            .field("onprem_server_url", &self.onprem_server_url)
+            .field("onprem_db_server", &self.onprem_db_server)
+            .field("onprem_db_port", &self.onprem_db_port)
+            .field("onprem_db_database", &self.onprem_db_database)
+            .finish_non_exhaustive()
+    }
 }

@@ -322,19 +322,34 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Reverses**: I13 (the `release` parameter is needed again, because `start` and `preview` pass `true`) and I14 (`run_built` is gone, so its `build_task` argument is gone).
 
+## I24. Stop EnvSchema from printing and copying its secrets
+
+**Before**: `EnvSchema` in `crates/jobs-env/src/schema.rs` had `#[derive(Clone, Deserialize, Validate)]`. There was no `Debug` derive on purpose, but `Clone` was still there. The struct holds 7 secrets: the client secret, the JWT secret, the Kafka key and key secret, and three database passwords. Nothing in the repo cloned it, so the derive was unused. A later `#[derive(Debug)]` would have printed every secret.
+
+**After**: `#[derive(Deserialize, Validate)]` only, plus a hand-written `impl fmt::Debug for EnvSchema` that shows 9 safe fields (`app_name`, `app_env`, `app_port`, the Azure server and database, the on-prem server url, db host, port and database name) and ends with `finish_non_exhaustive()`. `AppEnv` keeps its derived `Debug`, because `xtask` prints it.
+
+**Detail**: this does not change the package count, so nothing was measured. No test was added, because building a full `EnvSchema` needs 27 variables.
+
+**Why**: a new field stays hidden until someone adds it to the list on purpose.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S11.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
 - Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21).
 - Processes: the extra `sh` process is gone (I8).
+- Secrets: the env type no longer prints or copies its secrets (I24).
 - Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21 and I23 (2026-11-13 and 2026-11-14), I22 skipped. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
 
 ## Sources
 

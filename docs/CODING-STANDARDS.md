@@ -281,6 +281,41 @@ let event = Self::deserialize(payload)?;
 
 **Found in**: `subscriber/src/event.rs` (`JobsEvent::parse`).
 
+## S11. A type that holds secrets must not derive Debug or Clone
+
+**Rule**: Do not derive `Debug` on a type that holds a password, a key or a token. Write `Debug` by hand and list only the fields that are safe to show, an allowlist, then end with `finish_non_exhaustive()`. Leave out `Clone` unless a copy is really needed.
+
+**Why**: `Debug` is what `{:?}`, `dbg!` and a failed `unwrap` print, so a derived `Debug` puts every secret into the logs the first time someone prints the value. Every `Clone` leaves one more copy of the secrets in memory. The Rust API Guidelines (C-DEBUG) say all public types implement `Debug` and that exceptions are rare. A hand-written `Debug` keeps the guideline and still hides the secrets. With an allowlist, a field added later stays hidden until someone adds it on purpose.
+
+**Bad**
+
+```rust
+#[derive(Clone, Debug, Deserialize)]
+pub struct EnvSchema {
+    pub jwt_secret: String,
+}
+```
+
+**Good**
+
+```rust
+#[derive(Deserialize)]
+pub struct EnvSchema {
+    pub app_port: u16,
+    pub jwt_secret: String,
+}
+
+impl fmt::Debug for EnvSchema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvSchema")
+            .field("app_port", &self.app_port)
+            .finish_non_exhaustive()
+    }
+}
+```
+
+**Found in**: `crates/jobs-env/src/schema.rs` (`EnvSchema`).
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.
