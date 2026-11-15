@@ -98,7 +98,7 @@ pub async fn send(
 pub async fn body_text(response: Response<Body>) -> String {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
 
-    String::from_utf8(bytes.to_vec()).unwrap()
+    String::from_utf8(Vec::from(bytes)).unwrap()
 }
 
 // Reads the whole response body as json

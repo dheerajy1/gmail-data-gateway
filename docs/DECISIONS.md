@@ -772,6 +772,27 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - The standard S12 is in `docs/CODING-STANDARDS.md` with the same number as the other project.
 - **Affects:** `src/schemas/auth.rs`, `src/schemas/response.rs`, `src/middleware/no_auth.rs`, `src/middleware/auth.rs`, `src/features/v1/auth`, `src/features/v1/health`, `src/features/v1/extract_mails`, `src/clients/kafka_gateway.rs`, `src/errors/api_error.rs`, `src/db`, `tests`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
 
+## D67: The shared improvements I35 to I49 are applied where they fit
+
+- **Status:** `DECIDED` (2026-11-15, you want the same improvement numbers across your Rust projects, one by one, only where they fit).
+- **Decision:** I35 (one buffer for the rendered page), I36 (`&'static str` page texts), I38, I39 (one client header check), I40, I42, I45, I46, I48 and I49 are applied as in the other project. I37 builds the OpenAPI JSON once, which keeps its text in memory for the whole run, and you chose to cache it. I44 is applied to `with_authorization` only, because the other two header lists in jobs add a slice of unknown length. I41, I43 and I47 are skipped: the tokio feature union rule, no header copy in the login test, and one send helper already exists.
+- **Consequences:**
+  - No behavior changed. The allocation savings are reasoned, not measured.
+  - `credentials_match` is private to `no_auth.rs`, and the gate calls `check_client_headers`.
+  - Dioxus props for titles, labels and the icon class are `&'static str`, so a page title built at run time would need a `Cow` or a `String` again.
+  - No new standard was added, S12 is still the last one.
+- **Affects:** `src/pages/render.rs`, `src/pages`, `src/components`, `src/openapi/mod.rs`, `src/middleware/no_auth.rs`, `src/middleware/server_gate.rs`, `tests/common/mod.rs`, `tests/auth_extractor.rs`, `tests/cors.rs`, `tests/gate.rs`, `docs/rust-improvements.md`.
+
+## D68: The subscriber picks the `ring` TLS provider itself
+
+- **Status:** `DECIDED` (2026-11-15, you accepted `ring`, after the subscriber container crashed with a missing rustls provider).
+- **Decision:** `subscriber/Cargo.toml` depends on `rustls` 0.23 with `default-features = false` and the features `ring`, `std`, `tls12` and `logging`. `aws-lc-rs` was not chosen, because `ring` is already in `Cargo.lock` and `aws-lc-rs` adds a C build step to the Docker build.
+- **Consequences:**
+  - The subscriber no longer relies on another package to enable a provider. Adding or removing a dependency such as `reqwest` cannot break it again.
+  - A second provider feature turned on anywhere in the subscriber tree would bring the same panic back, with the message "exactly one of aws-lc-rs and ring".
+  - `Cargo.lock` changes and goes in the same commit.
+- **Affects:** `subscriber/Cargo.toml`, `Cargo.lock`, `docs/rust-improvements.md` (I16.1).
+
 ---
 
 ## Open items (not decisions)

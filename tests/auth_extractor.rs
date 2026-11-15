@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use chrono::Utc;
-use common::{TEST_JWT_SECRET, auth_headers, body_json, send, setup_env};
+use common::{TEST_CLIENT_ID, TEST_JWT_SECRET, auth_headers, body_json, send, setup_env};
 use jobs_api_gateway::{
     errors::catalog::{CatalogEntry, bad_request, unauthorized},
     features::v1::auth::{jwt::ISSUER, model::JwtClaims},
@@ -34,12 +34,15 @@ async fn call(headers: &[(&str, &str)]) -> Response<Body> {
 }
 
 // Client headers followed by an Authorization header with the given value
-fn with_authorization(authorization: &str) -> Vec<(&str, &str)> {
-    let mut headers: Vec<(&str, &str)> = auth_headers().to_vec();
+fn with_authorization(authorization: &str) -> [(&str, &str); 3] {
+    let [client_id, client_secret] = auth_headers();
 
-    headers.push(("authorization", authorization));
+    [client_id, client_secret, ("authorization", authorization)]
+}
 
-    headers
+// Sends a request that carries the given token as a Bearer header
+async fn call_with_token(token: &str) -> Response<Body> {
+    call(&with_authorization(&format!("Bearer {token}"))).await
 }
 
 // Seconds since the unix epoch, used to build fresh and expired tokens
@@ -88,7 +91,7 @@ async fn valid_admin_token_reaches_handler() {
     setup_env();
 
     let token = valid_token("api_user", "admin");
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_eq!(response.status(), StatusCode::OK);
 
@@ -104,7 +107,7 @@ async fn valid_user_token_reaches_handler() {
     setup_env();
 
     let token = valid_token("api_user", "user");
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_eq!(response.status(), StatusCode::OK);
 
@@ -129,7 +132,11 @@ async fn missing_client_headers_return_401() {
 // A wrong client secret returns 400 INVALID_HEADER_VALUES
 #[tokio::test]
 async fn wrong_client_secret_returns_400() {
-    let response = call(&[("x-client-id", "test-client"), ("x-client-secret", "wrong")]).await;
+    let response = call(&[
+        ("x-client-id", TEST_CLIENT_ID),
+        ("x-client-secret", "wrong"),
+    ])
+    .await;
 
     assert_entry(
         response,
@@ -239,7 +246,7 @@ async fn garbage_token_returns_401() {
 #[tokio::test]
 async fn token_with_wrong_secret_returns_401() {
     let token = token_with("another-secret", "api_user", "admin", ISSUER, now() + 3600);
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_entry(
         response,
@@ -259,7 +266,7 @@ async fn token_with_wrong_issuer_returns_401() {
         "another-api",
         now() + 3600,
     );
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_entry(
         response,
@@ -273,7 +280,7 @@ async fn token_with_wrong_issuer_returns_401() {
 #[tokio::test]
 async fn expired_token_returns_401() {
     let token = token_with(TEST_JWT_SECRET, "api_user", "admin", ISSUER, 1);
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_entry(
         response,
@@ -287,7 +294,7 @@ async fn expired_token_returns_401() {
 #[tokio::test]
 async fn token_with_unknown_role_returns_401() {
     let token = valid_token("api_user", "root");
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_entry(
         response,
@@ -301,7 +308,7 @@ async fn token_with_unknown_role_returns_401() {
 #[tokio::test]
 async fn token_with_empty_subject_returns_401() {
     let token = valid_token("", "admin");
-    let response = call(&with_authorization(&format!("Bearer {token}"))).await;
+    let response = call_with_token(&token).await;
 
     assert_entry(
         response,

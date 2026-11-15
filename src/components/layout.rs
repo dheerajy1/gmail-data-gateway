@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 
 #[derive(Props, Clone, PartialEq)]
 pub struct LayoutProps {
-    pub title: String,
+    pub title: &'static str,
     pub children: Element,
 }
 

@@ -4,13 +4,9 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use validator::Validate;
 
-use super::no_auth::credentials_match;
-use crate::{
-    headers::wants_html,
-    schemas::auth::{CLIENT_ID_HEADER, CLIENT_SECRET_HEADER, NoAuthHeaders},
-};
+use super::no_auth::check_client_headers;
+use crate::headers::wants_html;
 
 // File extensions that skip the gate, same list as the old code (SPEC section 4.2)
 const OPEN_EXTENSIONS: [&str; 8] = ["css", "js", "png", "jpg", "jpeg", "svg", "ico", "txt"];
@@ -23,24 +19,7 @@ fn has_open_extension(path: &str) -> bool {
 
 // True for a non-html request that carries the valid client id and secret headers
 fn has_valid_client_headers(headers: &HeaderMap) -> bool {
-    if wants_html(headers) {
-        return false;
-    }
-
-    let (Some(client_id), Some(client_secret)) = (
-        headers.get(CLIENT_ID_HEADER),
-        headers.get(CLIENT_SECRET_HEADER),
-    ) else {
-        return false;
-    };
-
-    let (Ok(client_id), Ok(client_secret)) = (client_id.to_str(), client_secret.to_str()) else {
-        return false;
-    };
-
-    let credentials = NoAuthHeaders::new(client_id, client_secret);
-
-    credentials.validate().is_ok() && credentials_match(&credentials)
+    !wants_html(headers) && check_client_headers(headers).is_ok()
 }
 
 // True when the request carries the logged-in cookie

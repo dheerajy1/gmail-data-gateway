@@ -325,6 +325,9 @@
   .max-w-\(--width-login-sm\) {
     max-width: var(--width-login-sm);
   }
+  .grow {
+    flex-grow: 1;
+  }
   .-translate-y-1\/2 {
     --tw-translate-y: calc(calc(1 / 2 * 100%) * -1);
     translate: var(--tw-translate-x) var(--tw-translate-y);

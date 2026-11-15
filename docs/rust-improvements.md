@@ -232,6 +232,22 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S8 in the Rust Coding Standards doc.
 
+## I16.1. Choose the TLS provider in the subscriber package
+
+**Before**: after I16 the subscriber container started and then crashed in a loop (`Restarting (101)`). The log said rustls 0.23.46 "Could not automatically determine the process-level CryptoProvider". `cargo verify` passed, because `cargo test` builds the whole workspace and unifies the features of every package. `Dockerfile.subscriber` runs `cargo build --release --package subscriber`, and in that build nothing enabled a provider for rustls 0.23. `tokio-tungstenite` with `rustls-tls-webpki-roots` does not enable one. The `ring` provider had come from `reqwest` (`rustls-tls`) through the API crate, which I16 removed. The `tiberius` TLS uses rustls 0.21, a different version, so it does not help.
+
+**After**: `subscriber/Cargo.toml` has one more line, `rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }`. No Rust code changed: with exactly one provider feature on, rustls picks it by itself. `Cargo.lock` got the new dependency edge, and `ring` was already in the lock file.
+
+**Result**: the image was rebuilt (169s) and the container stayed up. The log shows `WS connected`, `control ready` and the three `control subscribed` lines (2026-11-15).
+
+**Detail**: `ring` was chosen over `aws-lc-rs` (D68). The first build of `Dockerfile.subscriber` after I16 is what found this, so it was an open item until now.
+
+**Why**: a feature that a binary needs must be named by that binary's own package, not borrowed from a package it no longer depends on.
+
+**Check**: `cargo verify` passes. `cargo docker-build` and `cargo docker-up` were run by hand and the log was read.
+
+**Rule**: none yet.
+
 ## I17. Lend the topics to the gateway instead of cloning them
 
 **Before**: `Topics::subscribed()` built a `Vec<String>` by cloning three strings, and `gateway::run` took `topics: Vec<String>`. `run_session` only read the topics to send one subscribe frame each and never kept them.
@@ -492,20 +508,213 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S12.
 
+## I35. Render the page into one buffer instead of copying it into a second `String`
+
+**Before**: `render` and `render_with_props` in `src/pages/render.rs` called `dioxus_ssr::render(&dom)`, which builds the page body in one `String`. Then `wrap` ran `format!("<!DOCTYPE html><html lang=\"en\">{body}</html>")`, which allocates a second, larger `String` and copies the whole body into it, on every page view.
+
+**After**: a new `render_document` starts a `String` with the doctype and the opening `html` tag, lets `dioxus_ssr::Renderer::new().render_to(&mut html, dom)` write the page into that same `String`, then pushes the closing tag. `wrap` is deleted. The page is built once and never copied.
+
+**Detail**: the locked `dioxus-ssr` 0.7.10 is the version the other project checked, where `render` is `render_to` on an empty `String` followed by an `unwrap`. Writing into a `String` cannot fail, so a failure there is a bug and `.expect` with that reason is the right choice (S7). The saving is reasoned, not measured: one page-sized allocation and copy per page view. The page size was not measured.
+
+**Why**: building the front and back of a document around a finished body forces a copy of the body. Writing front, body and back into one buffer in order does not.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S2 and S7.
+
+## I36. Keep fixed page texts as `&'static str` in the component props
+
+**Before**: every page copied fixed texts into `String`s on each view. The pages ran `.to_string()` on the title, and on the About heading and description. The Home page and the health components ran `.to_string()` on the `Layout` title and on every `Row` label. Five components then ran `props.title.clone()` to pass the title on to `Layout`.
+
+**After**: `LayoutProps.title`, the title of every page's props, the About heading and description, and `RowProps.label` are all `&'static str`. The pages and components pass the literals directly, and `Layout { title: props.title }` copies a plain pointer instead of a `String`. 11 files changed. No title or label in jobs is built at run time.
+
+**Detail**: the saving is reasoned, not measured: roughly 5 to 10 tiny heap copies per page view. It is small next to the work of building and rendering the virtual document. `cargo tree` cannot show it.
+
+**Why**: texts fixed in the source live for the whole program, so borrowing them costs nothing and copying them costs an allocation each time.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I37. Build the OpenAPI JSON once instead of on every request
+
+**Before**: `spec()` in `src/openapi/mod.rs` returned `Json(ApiDoc::openapi())`. Every `GET /openapi/json` rebuilt the whole document: the derived tree, the example for every error catalogue entry from `ErrorExamples`, then the JSON text. All of it was thrown away after the response.
+
+**After**: a `static SPEC_JSON: LazyLock<String>` builds the JSON text on the first request and keeps it. `spec()` returns that text with the `application/json` content type, so later requests do no building and no copying of the document. A failure to turn the spec into JSON is a bug in our own code, so `.expect` with a reason is used (S7).
+
+**Detail**: this is a trade, not a pure gain. The JSON text now stays in memory for the whole run. I did not measure its size; it is probably some tens of KB at most. The `/openapi` Scalar page is unchanged: in the locked `utoipa-scalar` 0.4.0 source its page is already built once when the router is created. The speed gain is reasoned, not measured. The route is rarely used and Vercel instances are short-lived; the choice was to cache.
+
+**Why**: a document that never changes should be built once, not on every request.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S2 and S7.
+
+## I38. Keep the icon class as `&'static str`
+
+**Before**: `IconProps.class` in `src/components/icons.rs` was a `String` with `#[props(default = String::new())]`. All icon uses pass a literal such as `class: "text-success"`, and Dioxus turns a `&str` into a `String` for a `String` prop, so each icon made one heap copy.
+
+**After**: `class` is `&'static str` with `#[props(default = "")]`. The literal is borrowed and nothing is copied. An icon used without a class still works.
+
+**Detail**: the saving is reasoned, not measured: one tiny heap copy per icon, so one to three per health page view.
+
+**Why**: fixed text should stay borrowed from the program, not be copied into every render.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I39. Keep one copy of the client header check
+
+**Before**: the client id and secret check was written twice. `has_valid_client_headers` in `src/middleware/server_gate.rs` and the `NoAuth` extractor in `src/middleware/no_auth.rs` both read the two headers, turned them into text, built `NoAuthHeaders`, ran `validate()` and compared with the env. They differed only in what they did on failure: the gate returned `false`, the extractor returned a 401 or 400 error.
+
+**After**: `check_client_headers(headers: &HeaderMap) -> Result<(), ApiError>` in `no_auth.rs` holds the one copy. The extractor calls it with `?`, so its 401 and 400 results are unchanged. The gate keeps its own `wants_html` rule and treats any error as `false`: `!wants_html(headers) && check_client_headers(headers).is_ok()`. `credentials_match` is now private to `no_auth.rs`, and the gate lost its imports of `Validate` and the header schema items.
+
+**Detail**: this is a code-quality change, not a measured saving: about 20 duplicated lines removed, same behaviour. Since I34, `ApiError::from_entry` copies no text, so the gate pays nothing extra when a check fails.
+
+**Why**: two copies of a security rule can drift apart, and then the gate and the extractor would disagree about which requests are valid.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S8.
+
+## I40. Allocate the number text once in `format_number`
+
+**Before**: `format_number` in `src/components/health_parts.rs` started with `String::new()` and pushed one character at a time. An empty `String` holds nothing, so the first push allocates room for about 8 characters, and a longer number made it allocate again and copy, up to three allocations for a large uptime.
+
+**After**: `String::with_capacity(digits.len() + digits.len() / 3)`. Every third digit adds one comma, so this size always fits and one allocation is enough.
+
+**Detail**: the saving is reasoned, not measured: up to two allocations and copies, once per health page view. It is tiny.
+
+**Why**: when the final size is known before the loop, reserving it once avoids growing and copying inside the loop.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S2.
+
+## I41. Skipped: asking tokio for fewer features in the root package
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: the other project cut the root list from `["full"]` to `["macros", "net", "rt-multi-thread", "time"]` and the package count stayed the same, because the Cargo Book (Features page) says Cargo builds a dependency with the union of every feature that any crate in the tree asks for. Another crate in the tree, such as `axum` or `hyper`, still turns on what `full` turns on. The jobs root has the same `tokio = { version = "1", features = ["full"] }` and the same stack, so the same result is expected. It was not measured here. With a short list, a future `tokio::sync` call would fail to build until its feature is added by hand.
+
+**Revisit when**: `cargo tree -p jobs-api-gateway --prefix none | sort -u | wc -l` shows a drop with a shorter feature list.
+
+## I42. Move the test response body into the String instead of copying it
+
+**Before**: `body_text` in `tests/common/mod.rs` called `String::from_utf8(bytes.to_vec())`. `to_vec()` always makes a second copy of the whole response body.
+
+**After**: `String::from_utf8(Vec::from(bytes))`. In the locked `bytes` 1.12.1, `Vec::from(Bytes)` reuses the buffer when nothing else holds it, and copies only when the buffer is shared. So it is never worse than before.
+
+**Detail**: this is test code, so it is about avoiding a copy, not speed. Not measured, and I did not check whether axum hands over an unshared buffer in these tests. A reasoned saving only. What every test checks is unchanged.
+
+**Why**: `to_vec()` copies to get an owned buffer. The body is already owned and used once, so it can be moved (S9).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S9.
+
+## I43. Keep the answer, not a copy of the header
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: the test `login_page_returns_200_with_form` in `tests/login.rs` already calls `.to_str().unwrap().contains("text/html")` on the borrowed header inside the `assert!`. No test in jobs copies a header with `.to_string()` only to end a borrow.
+
+**Revisit when**: a test copies a header only to end a borrow.
+
+## I44. Use a fixed array for the authorization test headers
+
+**Before**: `with_authorization` in `tests/auth_extractor.rs` called `auth_headers().to_vec()` and then `push` to add the authorization header. That put the two client headers on the heap in a `Vec`, then grew it to three.
+
+**After**: `let [client_id, client_secret] = auth_headers();` and one array of three headers on the stack, `[client_id, client_secret, ("authorization", authorization)]`. The function returns `[(&str, &str); 3]`, and `call(&...)` takes it as a slice.
+
+**Detail**: test code, so this is clarity plus one heap allocation, not speed. Reasoned, not measured. The request that is sent is the same. `post_login` in `tests/auth.rs` and `post_form` in `tests/login.rs` stay as they are, because they add a caller-supplied slice of unknown length, so an array cannot hold it.
+
+**Why**: a `Vec` is for a list that can grow. When the length is known at compile time, an array says so and needs no heap (S1).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I45. Use a fixed array for the CORS test headers
+
+**Before**: `get_with_origin` in `tests/cors.rs` built `vec![("origin", origin)]` and then called `extend(auth_headers())`. That put one header on the heap and grew it to three.
+
+**After**: `let [client_id, client_secret] = auth_headers();` and `[("origin", origin), client_id, client_secret]`, one array on the stack.
+
+**Detail**: the same pattern as I44. Test code, so this is clarity plus one heap allocation, not speed. Reasoned, not measured. The request that is sent is the same.
+
+**Why**: when the length is known at compile time, an array says so and needs no heap (S1).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I46. Use a fixed array for the gate test headers
+
+**Before**: `html_request_with_client_headers_is_redirected` in `tests/gate.rs` built `vec![("accept", "text/html")]` and then called `extend(auth_headers())`. That put one header on the heap and grew it to three.
+
+**After**: `let [client_id, client_secret] = auth_headers();` and `[("accept", "text/html"), client_id, client_secret]`, one array on the stack.
+
+**Detail**: the same pattern as I44 and I45. Test code, so this is clarity plus one heap allocation, not speed. Reasoned, not measured. The request that is sent is the same.
+
+**Why**: when the length is known at compile time, an array says so and needs no heap (S1).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I47. One request-sending helper for the test requests
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `tests/common/mod.rs` already has one helper that does the header loop, the router and the send, `send_with_body`, and `send` only calls it with an empty body. Nothing is repeated. `send_with_body` still copies its body with `to_string()`, because `Body` must own its bytes and the argument is a borrowed `&str`.
+
+**Revisit when**: a second helper repeats the header loop.
+
+## I48. Write the Bearer header line once in the extractor tests
+
+**Before**: seven tests in `tests/auth_extractor.rs` repeated `call(&with_authorization(&format!("Bearer {token}"))).await`.
+
+**After**: one helper `call_with_token(token: &str)` holds that line. The seven tests call `call_with_token(&token)`. The two tests that pass a literal (`"Bearer "` and `"Bearer not-a-token"`) are unchanged.
+
+**Detail**: this is about duplication and clarity only. The `format!` allocation stays, because the header value must be built from the token. Not measured. No test changed what it checks.
+
+**Why**: the header format is written in one place, so a change to it (another scheme, another prefix) is one edit (S8).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S8.
+
+## I49. Use the shared test client id constant instead of plain text
+
+**Before**: `tests/gate.rs` and `tests/auth_extractor.rs` wrote the client id as the plain text `"test-client"`, while `tests/common/mod.rs` already holds the same value as `TEST_CLIENT_ID`.
+
+**After**: both tests import `TEST_CLIENT_ID` and use it. The `"wrong"` secret stays as plain text, because it is meant to be wrong.
+
+**Detail**: this is about duplication and clarity only. Not measured. No test changed what it checks. `tests/gateway.rs` also has `"test-client"`, but that is the Kafka gateway's own client id, a different thing with the same value, so it stays.
+
+**Why**: the id the tests configure and the id they send now come from one place. If the constant changes, the tests cannot silently stop matching it (S8).
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S8.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34), one page-sized copy per page view (I35), the fixed page texts in the component props (I36), the icon class (I38), the regrowing buffer in `format_number` (I40), a second copy of every test response body (I42, tests only, reasoned and not measured), a heap Vec for three fixed headers in the authorization, CORS and gate tests (I44, I45, I46, tests only, not measured), the OpenAPI document rebuilt on every request (I37, a trade of memory for speed).
 - Processes: the extra `sh` process is gone (I8).
 - Secrets: the env type no longer prints or copies its secrets (I24), and neither do the client headers (I26) or the api user (I28).
+- Duplicate code: the client id and secret check lives in one function used by both the extractor and the gate (I39). In the tests, the Bearer header line is written once in the extractor tests (I48), and the test client id comes from one constant (I49).
 - Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23).
-- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it.
+- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. The Docker images were not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. In I16.1 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change.
 
 ## Sources
 

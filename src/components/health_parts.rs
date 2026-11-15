@@ -5,7 +5,7 @@ use crate::features::v1::health::model::{DbConnection, DbStatus};
 
 #[derive(Props, Clone, PartialEq)]
 pub struct RowProps {
-    pub label: String,
+    pub label: &'static str,
     pub children: Element,
 }
 
@@ -67,7 +67,8 @@ pub fn DbConnectionValue(props: DbConnectionProps) -> Element {
 // Formats a number with thousands separators, for example 12345 becomes 12,345
 pub fn format_number(value: u64) -> String {
     let digits = value.to_string();
-    let mut out = String::new();
+    // One comma goes in for every full group of three digits after the first, so this size always fits
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, ch) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');

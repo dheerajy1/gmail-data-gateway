@@ -1,6 +1,8 @@
 pub mod errors;
 
-use axum::{Json, Router, routing::get};
+use std::sync::LazyLock;
+
+use axum::{Router, http::header, response::IntoResponse, routing::get};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
@@ -26,9 +28,20 @@ const TITLE: &str = "Gmail data gateway API";
 )]
 pub struct ApiDoc;
 
+// The spec as JSON text, built on the first request and kept, because the spec never changes
+static SPEC_JSON: LazyLock<String> = LazyLock::new(|| {
+    // A spec that cannot be turned into JSON is a bug in our own code (S7)
+    ApiDoc::openapi()
+        .to_json()
+        .expect("the OpenAPI spec must serialize to JSON")
+});
+
 // GET /openapi/json returns the raw OpenAPI spec
-async fn spec() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
+async fn spec() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        SPEC_JSON.as_str(),
+    )
 }
 
 // Routes of the docs, GET /openapi serves the Scalar UI and GET /openapi/json the spec

@@ -16,9 +16,9 @@ async fn about() -> Html<String> {
     render_with_props(
         About,
         AboutProps {
-            title: "About | Gmail data gateway API".to_string(),
-            heading: "About".to_string(),
-            description: ABOUT_DESCRIPTION.to_string(),
+            title: "About | Gmail data gateway API",
+            heading: "About",
+            description: ABOUT_DESCRIPTION,
         },
     )
 }

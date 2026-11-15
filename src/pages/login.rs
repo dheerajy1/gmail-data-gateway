@@ -38,7 +38,7 @@ async fn login(headers: HeaderMap) -> Response {
     render_with_props(
         Login,
         LoginProps {
-            title: "Login | Gmail data gateway API".to_string(),
+            title: "Login | Gmail data gateway API",
         },
     )
     .into_response()

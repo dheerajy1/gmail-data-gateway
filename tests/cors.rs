@@ -17,8 +17,8 @@ fn header_text(response: &Response<Body>, name: header::HeaderName) -> Option<&s
 
 // Sends a GET to the health route with client headers and the given Origin
 async fn get_with_origin(origin: &str) -> Response<Body> {
-    let mut headers = vec![("origin", origin)];
-    headers.extend(auth_headers());
+    let [client_id, client_secret] = auth_headers();
+    let headers = [("origin", origin), client_id, client_secret];
 
     send(router(), "GET", "/healthz/app", &headers).await
 }

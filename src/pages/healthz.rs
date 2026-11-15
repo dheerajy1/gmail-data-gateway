@@ -32,7 +32,7 @@ async fn healthz(headers: HeaderMap) -> Response {
         return render_with_props(
             Healthz,
             HealthzProps {
-                title: "Health Check | Gmail data gateway API".to_string(),
+                title: "Health Check | Gmail data gateway API",
                 app,
                 db,
             },
@@ -55,7 +55,7 @@ async fn healthz_app(headers: HeaderMap) -> Response {
         return render_with_props(
             HealthzApp,
             HealthzAppProps {
-                title: "App Health | Gmail data gateway API".to_string(),
+                title: "App Health | Gmail data gateway API",
                 data,
             },
         )
@@ -73,7 +73,7 @@ async fn healthz_db(headers: HeaderMap) -> Response {
         return render_with_props(
             HealthzDb,
             HealthzDbProps {
-                title: "DB Health | Gmail data gateway API".to_string(),
+                title: "DB Health | Gmail data gateway API",
                 data,
             },
         )

@@ -5,14 +5,14 @@ use crate::components::layout::Layout;
 
 #[derive(Props, Clone, PartialEq)]
 pub struct LoginProps {
-    pub title: String,
+    pub title: &'static str,
 }
 
 // Login page rendered inside the shared Layout
 #[component]
 pub fn Login(props: LoginProps) -> Element {
     rsx! {
-        Layout { title: props.title.clone(),
+        Layout { title: props.title,
             div { class: "flex items-center justify-center min-h-screen bg-bg px-4",
                 div { class: "w-full max-w-(--width-login-sm) md:max-w-(--width-login) bg-surface border border-border-thick p-8 md:p-12",
                     header { class: "text-center mb-6 md:mb-8",

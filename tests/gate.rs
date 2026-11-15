@@ -4,7 +4,7 @@ use axum::{
     body::Body,
     http::{Response, StatusCode, header},
 };
-use common::{auth_headers, body_json, send};
+use common::{TEST_CLIENT_ID, auth_headers, body_json, send};
 use jobs_api_gateway::app::router;
 
 // Sends a GET request with the given headers through the real router
@@ -57,8 +57,8 @@ async fn browser_with_wrong_cookie_is_redirected_to_login() {
 // An html request with valid client headers but no cookie is still redirected
 #[tokio::test]
 async fn html_request_with_client_headers_is_redirected() {
-    let mut headers = vec![("accept", "text/html")];
-    headers.extend(auth_headers());
+    let [client_id, client_secret] = auth_headers();
+    let headers = [("accept", "text/html"), client_id, client_secret];
 
     let response = get("/healthz/app", &headers).await;
 
@@ -79,7 +79,10 @@ async fn api_request_with_client_headers_passes_without_cookie() {
 async fn api_request_with_wrong_secret_is_redirected() {
     let response = get(
         "/healthz/app",
-        &[("x-client-id", "test-client"), ("x-client-secret", "wrong")],
+        &[
+            ("x-client-id", TEST_CLIENT_ID),
+            ("x-client-secret", "wrong"),
+        ],
     )
     .await;
 
