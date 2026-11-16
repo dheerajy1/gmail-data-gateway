@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = ["crates/jobs-azure", "crates/jobs-env", "crates/jobs-logging", "crates/jobs-tools", "xtask", "subscriber"]
+members = ["crates/jobs-azure", "crates/jobs-env", "crates/jobs-logging", "crates/jobs-tools", "crates/subscriber", "xtask"]
 
 [[bin]]
 name = "main"

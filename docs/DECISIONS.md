@@ -791,7 +791,17 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - The subscriber no longer relies on another package to enable a provider. Adding or removing a dependency such as `reqwest` cannot break it again.
   - A second provider feature turned on anywhere in the subscriber tree would bring the same panic back, with the message "exactly one of aws-lc-rs and ring".
   - `Cargo.lock` changes and goes in the same commit.
-- **Affects:** `subscriber/Cargo.toml`, `Cargo.lock`, `docs/rust-improvements.md` (I16.1).
+- **Affects:** `subscriber/Cargo.toml`, `Cargo.lock`, `docs/rust-improvements.md` (I50, first written as I16.1).
+
+## D69: The shared improvements I50 to I53 and standards S13, S14 are applied where they fit
+
+- **Status:** `DECIDED` (2026-11-16, you want the same improvement and standard numbers across your Rust projects, one by one, only where they fit).
+- **Decision:** the TLS provider fix, written first as the jobs-only I16.1 (D68), is renumbered I50. I52 is applied: the subscriber moves to `crates/subscriber`, and `xtask` stays in the root. I51 and I53 are skipped, because jobs already has the shared logging crate (I15.2) and chunked publishing (D10, D12). The jobs-only I51.1 adds the timestamp test to `jobs-logging`. S13 and S14 are added with the same numbers as the other project, and S14 lists the places in jobs that do not follow it yet.
+- **Consequences:**
+  - The package name stays `subscriber`, so the `cargo` aliases, `xtask` and `Cargo.lock` need no change. Both Dockerfiles lose their `COPY subscriber` line.
+  - The images must be rebuilt by hand once after the move.
+  - Older entries keep the path `subscriber/`, because they record what was true then.
+- **Affects:** `Cargo.toml` (workspace members), `crates/subscriber`, `crates/jobs-logging`, `docker/Dockerfile`, `docker/Dockerfile.subscriber`, `README.md`, `docs/SPEC.md`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
 
 ---
 

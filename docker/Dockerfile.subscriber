@@ -10,7 +10,6 @@ COPY crates ./crates
 COPY src ./src
 COPY public ./public
 COPY xtask ./xtask
-COPY subscriber ./subscriber
 
 RUN cargo build --release --package subscriber
 

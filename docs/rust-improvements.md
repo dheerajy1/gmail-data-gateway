@@ -232,22 +232,6 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S8 in the Rust Coding Standards doc.
 
-## I16.1. Choose the TLS provider in the subscriber package
-
-**Before**: after I16 the subscriber container started and then crashed in a loop (`Restarting (101)`). The log said rustls 0.23.46 "Could not automatically determine the process-level CryptoProvider". `cargo verify` passed, because `cargo test` builds the whole workspace and unifies the features of every package. `Dockerfile.subscriber` runs `cargo build --release --package subscriber`, and in that build nothing enabled a provider for rustls 0.23. `tokio-tungstenite` with `rustls-tls-webpki-roots` does not enable one. The `ring` provider had come from `reqwest` (`rustls-tls`) through the API crate, which I16 removed. The `tiberius` TLS uses rustls 0.21, a different version, so it does not help.
-
-**After**: `subscriber/Cargo.toml` has one more line, `rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }`. No Rust code changed: with exactly one provider feature on, rustls picks it by itself. `Cargo.lock` got the new dependency edge, and `ring` was already in the lock file.
-
-**Result**: the image was rebuilt (169s) and the container stayed up. The log shows `WS connected`, `control ready` and the three `control subscribed` lines (2026-11-15).
-
-**Detail**: `ring` was chosen over `aws-lc-rs` (D68). The first build of `Dockerfile.subscriber` after I16 is what found this, so it was an open item until now.
-
-**Why**: a feature that a binary needs must be named by that binary's own package, not borrowed from a package it no longer depends on.
-
-**Check**: `cargo verify` passes. `cargo docker-build` and `cargo docker-up` were run by hand and the log was read.
-
-**Rule**: none yet.
-
 ## I17. Lend the topics to the gateway instead of cloning them
 
 **Before**: `Topics::subscribed()` built a `Vec<String>` by cloning three strings, and `gateway::run` took `topics: Vec<String>`. `run_session` only read the topics to send one subscribe frame each and never kept them.
@@ -700,6 +684,66 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S8.
 
+## I50. Choose the TLS provider in the subscriber package
+
+**Before**: after I16 the subscriber container started and then crashed in a loop (`Restarting (101)`). The log said rustls 0.23.46 "Could not automatically determine the process-level CryptoProvider". `cargo verify` passed, because `cargo test` builds the whole workspace and unifies the features of every package. `Dockerfile.subscriber` runs `cargo build --release --package subscriber`, and in that build nothing enabled a provider for rustls 0.23. `tokio-tungstenite` with `rustls-tls-webpki-roots` does not enable one. The `ring` provider had come from `reqwest` (`rustls-tls`) through the API crate, which I16 removed. The `tiberius` TLS uses rustls 0.21, a different version, so it does not help.
+
+**After**: `subscriber/Cargo.toml` has one more line, `rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }`. No Rust code changed: with exactly one provider feature on, rustls picks it by itself. `Cargo.lock` got the new dependency edge, and `ring` was already in the lock file.
+
+**Result**: the image was rebuilt (169s) and the container stayed up. The log shows `WS connected`, `control ready` and the three `control subscribed` lines (2026-11-15).
+
+**Detail**: `ring` was chosen over `aws-lc-rs` (D68). The first build of `Dockerfile.subscriber` after I16 is what found this, so it was an open item until now.
+
+**Why**: a feature that a binary needs must be named by that binary's own package, not borrowed from a package it no longer depends on.
+
+**Check**: `cargo verify` passes. `cargo docker-build` and `cargo docker-up` were run by hand and the log was read.
+
+**Rule**: see S13.
+
+## I51. One logging crate for the API and the subscriber
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs already has it as I15.2. `crates/jobs-logging` holds `init()` and `iso_now_ist()` with one line format, and both `main` functions call `logging::init()` first. The only `println!` and `eprintln!` left are in `jobs-env`, which runs before the logger starts, and in the tools (`gen-token`, `extract-mails`), which print for a person on purpose.
+
+**Revisit when**: a new package that runs for a long time prints with `println!` instead of the logger.
+
+## I51.1. Test the timestamp in the logging crate
+
+**Before**: `crates/jobs-logging` had no test (`cargo test` ran 0 tests for it). The other project's logging crate tests the shape of `iso_now_ist()`.
+
+**After**: `crates/jobs-logging/src/lib.rs` has the same unit test: the text is 29 characters long, ends with `+05:30`, and has `T` and `.` at the fixed places.
+
+**Detail**: this is jobs-only. Test only, no behavior change. The test reads the clock, but it checks only the shape, so it cannot fail by the time of day.
+
+**Why**: the one timestamp function is used by the API, the subscriber and the tools, so a change of its format should fail a test.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S8.
+
+## I52. Move the subscriber into crates/
+
+**Before**: `subscriber/` sat in the repo root, the root `Cargo.toml` listed it by that path, and both Dockerfiles copied it with their own `COPY subscriber ./subscriber` line.
+
+**After**: it lives in `crates/subscriber`. The package name is still `subscriber`, so `--package subscriber`, the `cargo` aliases and `xtask` did not change, and `Cargo.lock` needs no change. Its path dependencies are `../jobs-env`, `../jobs-azure` and `../jobs-logging`. The two `COPY subscriber` lines are gone, because `COPY crates ./crates` already covers it. `xtask/` stays at the root. The layout lines in `README.md` and `docs/SPEC.md` name the new folder.
+
+**Detail**: this is layout only. It changes no memory, no speed and no package count. `xtask` was not moved: the cargo-xtask README shows `xtask` in the workspace root, and `compose_file()` finds `docker/docker-compose.yml` from `CARGO_MANIFEST_DIR` with fixed `..` steps, so a move would silently break every `cargo docker-*` command. Older decisions and plan entries keep the old `subscriber/` path, because they record what was true when they were written.
+
+**Why**: shared and runnable crates sit together, and the Dockerfiles need one `COPY` line less.
+
+**Check**: `cargo verify` passes. The subscriber image is built and the container is started by hand after the move.
+
+**Rule**: none.
+
+## I53. Publish the log lines in chunks of 100
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs has had it from the start. `publisher.rs` has `CHUNK_SIZE = 100` and `publish_chunks`, which publishes one event per chunk, oldest first, and stops at the first failed chunk. A failure after some chunks were published ends with "Chunks already published". `PublishConfig` and `GatewayTarget` are passed in, `post_to_gateway_at` takes the target, and the reply lists several correlation ids (D10, D12).
+
+**Revisit when**: the chunk size or the reply shape changes in the other project.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
@@ -708,13 +752,13 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 - Processes: the extra `sh` process is gone (I8).
 - Secrets: the env type no longer prints or copies its secrets (I24), and neither do the client headers (I26) or the api user (I28).
 - Duplicate code: the client id and secret check lives in one function used by both the extractor and the gate (I39). In the tests, the Bearer header line is written once in the extractor tests (I48), and the test client id comes from one constant (I49).
-- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23).
-- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project.
+- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23). The subscriber image names its own TLS provider (`ring`), so it no longer crashes in a loop at start (I50). The subscriber lives in `crates/` next to the other crates (I52).
+- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project. Also skipped: a second logging crate (I51) and chunked publishing (I53), because jobs already has both. Also skipped: moving `xtask` into `crates/`, because a move silently breaks the docker commands (I52).
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. In I16.1 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change.
 
 ## Sources
 

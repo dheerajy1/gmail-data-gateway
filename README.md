@@ -200,7 +200,7 @@ cargo test --workspace
 Cargo.toml               workspace: API crate, subscriber, xtask
 .cargo/config.toml       cargo aliases
 src/                     API: config, schemas, errors, middleware, clients, db, features/v1, pages, components, openapi
-subscriber/src/          transport, gateway, event, handlers, azure, postgres, retry, failure, status, topics
+crates/subscriber/src/   transport, gateway, event, handlers, azure, postgres, retry, failure, status, topics
 xtask/src/               dev, build, docker and gen-token commands
 tests/                   API integration tests with fakes
 public/                  global.css, logo.png, favicon.ico (committed)

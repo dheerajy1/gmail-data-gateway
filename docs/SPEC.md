@@ -62,7 +62,7 @@ jobs-api-gateway-rust/
     features/v1/             admin (extractMails), auth, health
     pages/ and components/   HTML pages (home, about, login, healthz)
     openapi/
-  subscriber/src/            main, transport, event, handlers/, azure, postgres, retry, failure, status, time
+  crates/subscriber/src/     main, transport, event, handlers/, azure, postgres, retry, failure, status, time
   xtask/src/main.rs          docker helpers and gen-token
   tests/                     integration tests with fakes
   public/                    global.css, logo.png, favicon.ico (committed)

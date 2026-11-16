@@ -340,6 +340,55 @@ let claims = JwtClaims { sub: Cow::Borrowed(username), role: Cow::Borrowed(role)
 
 **Found in**: `JwtClaims` in `src/features/v1/auth/model.rs`, and `ApiError` and `SuccessResponse`.
 
+## S13. A package built on its own must name the features it needs itself
+
+**Rule**: if a binary needs a feature of a dependency to run, list that feature in that package's own `Cargo.toml`. Do not rely on another package in the workspace to turn it on. A feature is a switch inside a crate that turns optional code on.
+
+**Why**: Cargo builds a dependency once, with the union of the features that every package asks for (Cargo Book, Features). `cargo test` builds the whole workspace, so a feature that one package asks for quietly helps all the others. A build of one package alone, such as `cargo build --release --package subscriber` in Docker, gets no such help. `cargo tree -e features -i <crate>` shows which package turns on which feature.
+
+**Bad**
+
+```toml
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+```
+
+**Good**
+
+```toml
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+```
+
+**Found in**: `crates/subscriber/Cargo.toml`, the `rustls` line that picks the `ring` provider (see I50).
+
+## S14. Read global state at the edge, pass values into functions as arguments
+
+**Rule**: read the env and other global state in one place at the edge of the program (for example in `extract_mails`), and pass the values into the functions below it as arguments. A function that takes its inputs as arguments can be tested with values the test chooses, such as the address of a fake server.
+
+**Why**: there is no official source for this rule, I did not find one that I opened. It comes from the chunking work in the other project: the function that publishes the chunks used to read the env itself, so no test could reach a successful publish. With `PublishConfig` and `GatewayTarget` passed in, a test points it at a fake gateway on a local port and checks chunk sizes, order and partial failure.
+
+**Bad**
+
+```rust
+async fn publish(logs: &[String]) -> Result<(), ApiError> {
+    let env = env();
+    // the url, the secrets and the topic all come from the env, a test cannot change them
+    send(&env.onprem_server_url, &env.record_log_write_topic, logs).await
+}
+```
+
+**Good**
+
+```rust
+async fn publish(logs: &[String], config: &PublishConfig<'_>, gateway: &GatewayTarget<'_>) -> Result<(), ApiError> {
+    send(gateway.base_url, config.topic, logs).await
+}
+```
+
+**Found in**: `publish_chunks` in `src/features/v1/extract_mails/publisher.rs` and `post_to_gateway_at` in `src/clients/kafka_gateway.rs`.
+
+**Not yet following it**: `sign_token` and `verify_token` in `src/features/v1/auth/jwt.rs` read `env().jwt_secret`, `src/clients/gmail.rs` reads `env().google_appid`, and the `post_to_gateway` wrapper in `kafka_gateway.rs` reads the env through `gateway_target_from_env()`. **Revisit when**: a test needs a different secret or app id than the env gives.
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.
