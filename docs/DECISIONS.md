@@ -2,7 +2,7 @@
 
 Owns the **why** behind material decisions. The current resulting state lives in `SPEC.md`.
 
-Last updated: 2026-11-15
+Last updated: 2026-11-17
 
 ## Status legend
 
@@ -802,6 +802,19 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - The images must be rebuilt by hand once after the move.
   - Older entries keep the path `subscriber/`, because they record what was true then.
 - **Affects:** `Cargo.toml` (workspace members), `crates/subscriber`, `crates/jobs-logging`, `docker/Dockerfile`, `docker/Dockerfile.subscriber`, `README.md`, `docs/SPEC.md`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`.
+
+## D70: The shared improvements I54 to I65 are applied where they fit, with three jobs-only additions
+
+- **Status:** `DECIDED` (2026-11-17, you asked for a full audit of the whole project for clean, fast, low-memory code, and for the same improvement and standard numbers across your Rust projects).
+- **Decision:** I55 to I57, I59 to I61 and I63 to I65 are applied. I54, I58 and I62 are skipped, because jobs already has them (`render_document`, `secrets_match`, one `verify_password`). Three jobs-only entries are added: I65.1 (`clean_text` keeps its `Cow`), I65.2 (the subscriber borrows event texts from the payload) and I65.3 (both Docker builds use cache mounts and `--locked`, and run as a non-root user). S15 to S17 are added with the same numbers as the other project, and the jobs-only S17.1 is added. Considered and skipped: HTTP/2 in `reqwest`, a faster allocator, `MALLOC_ARENA_MAX`, a current-thread runtime, a limit on tasks per event and a workspace `[lints]` table.
+- **Consequences:**
+  - Two changes are visible to clients: the static files carry `Cache-Control: public, max-age=3600` (I56), and the CORS preflight answer carries `Access-Control-Max-Age: 3600` (I57). A changed stylesheet or logo can take up to one hour to reach a browser that already has it.
+  - Release builds are slower (I55). `cargo dev` is not affected.
+  - The fixed pages, the Scalar page and the JWT keys are built on first use, so a changed `JWT_SECRET` needs a restart, as before.
+  - Parsed subscriber events borrow from their payload, so a test must keep the payload in a variable while it uses the event.
+  - Docker builds need BuildKit, and the containers run as uid 10001.
+  - `Cargo.lock` does not change. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check.
+- **Affects:** `Cargo.toml` and every crate manifest, `src/app.rs`, `src/middleware/cors.rs`, `src/pages`, `src/openapi/mod.rs`, `src/components/health_parts.rs`, `src/features/v1/auth/jwt.rs`, `src/features/v1/extract_mails/reader.rs`, `crates/subscriber`, `docker`, `tests`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`, `docs/BUILD.md`.
 
 ---
 

@@ -118,6 +118,17 @@ async fn preflight_from_allowed_origin_succeeds() {
     assert!(headers.contains("x-client-secret"));
 }
 
+// A preflight answer may be reused by the browser for one hour
+#[tokio::test]
+async fn preflight_answer_can_be_cached_for_one_hour() {
+    let response = preflight("http://localhost:3000").await;
+
+    assert_eq!(
+        header_text(&response, header::ACCESS_CONTROL_MAX_AGE),
+        Some("3600")
+    );
+}
+
 // A preflight from an unknown origin gets no allow-origin header
 #[tokio::test]
 async fn preflight_from_unknown_origin_is_not_allowed() {

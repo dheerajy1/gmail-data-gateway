@@ -53,7 +53,7 @@ fn assert_procedure_name(name: &str) -> Result<&str, String> {
 pub async fn execute_write_model(
     procedure_name: &str,
     correlation_id: &str,
-    records: &[JobRecord],
+    records: &[JobRecord<'_>],
 ) -> Result<WriteModelNotes, String> {
     let procedure = assert_procedure_name(procedure_name)?;
 

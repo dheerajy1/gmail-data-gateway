@@ -3,14 +3,15 @@ use serde_json::Value;
 use uuid::Uuid;
 
 // The write and read model procedures an event is processed by
+// Every text is borrowed from the payload, so parsing copies no text
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct JobModels {
+pub struct JobModels<'a> {
     // Stored procedure of the write model
-    pub write_model: String,
+    pub write_model: &'a str,
 
     // Stored procedure of the read model
-    pub read_model: String,
+    pub read_model: &'a str,
 }
 
 // Azure ids given to the rows of one write-model event, Azure hands them out oldest mail first (D57)
@@ -25,39 +26,43 @@ pub struct AzureWriteRange {
 }
 
 // One mail inside an event, it is serialized again as the input of the stored procedures
+// Every text is borrowed from the payload, so a chunk of 100 mails costs no text copies
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct JobRecord {
+pub struct JobRecord<'a> {
     // Gmail message id
-    pub id: String,
+    pub id: &'a str,
 
     // Mail date in India time
-    pub date: String,
+    pub date: &'a str,
 
     // Sender
-    pub from: String,
+    pub from: &'a str,
 
     // Subject
-    pub subject: String,
+    pub subject: &'a str,
 
     // Gmail snippet
-    pub snippet: String,
+    pub snippet: &'a str,
 }
 
 // The jobs event published by the API and consumed by both stages (SPEC section 6)
+// It lives no longer than the payload it was read from, because its texts point into the payload
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct JobsEvent {
+pub struct JobsEvent<'a> {
     // UUIDv7 that follows the chunk through the whole pipeline
-    pub correlation_id: String,
+    pub correlation_id: &'a str,
 
     // Procedures that process the records
-    pub job: JobModels,
+    #[serde(borrow)]
+    pub job: JobModels<'a>,
 
     // Id of the client that published the event
-    pub source_client_id: String,
+    pub source_client_id: &'a str,
 
     // The mails of the chunk, at least one
-    pub records: Vec<JobRecord>,
+    #[serde(borrow)]
+    pub records: Vec<JobRecord<'a>>,
 
     // Azure id range, added by the write-model handler for the read-model topic
     #[serde(default)]
@@ -81,13 +86,13 @@ pub fn describe_shape(error: &serde_json::Error) -> String {
     }
 }
 
-impl JobsEvent {
+impl<'a> JobsEvent<'a> {
     // Validates a payload and returns the event, the error never contains mail content
-    pub fn parse(payload: &Value) -> Result<Self, String> {
+    pub fn parse(payload: &'a Value) -> Result<Self, String> {
         let event = Self::deserialize(payload)
             .map_err(|error| format!("invalid jobs event: {}", describe_shape(&error)))?;
 
-        if !is_uuid_v7(&event.correlation_id) {
+        if !is_uuid_v7(event.correlation_id) {
             return Err("invalid jobs event: correlationId must be a uuid v7".to_string());
         }
 
@@ -185,7 +190,9 @@ mod tests {
     // A valid payload parses with all its fields
     #[test]
     fn parses_a_valid_event() {
-        let Ok(event) = JobsEvent::parse(&valid()) else {
+        let payload = valid();
+
+        let Ok(event) = JobsEvent::parse(&payload) else {
             panic!("valid event rejected");
         };
 
@@ -195,6 +202,23 @@ mod tests {
         assert_eq!(event.source_client_id, "source-1");
         assert_eq!(event.records.len(), 1);
         assert_eq!(event.records[0].id, "m1");
+    }
+
+    // The event borrows its texts from the payload, nothing is copied
+    #[test]
+    fn texts_are_borrowed_from_the_payload() {
+        let payload = valid();
+
+        let Ok(event) = JobsEvent::parse(&payload) else {
+            panic!("valid event rejected");
+        };
+
+        let Some(record_id) = payload["records"][0]["id"].as_str() else {
+            panic!("record id missing");
+        };
+
+        // The same address and length mean the text is lent, not copied
+        assert!(std::ptr::eq(event.records[0].id, record_id));
     }
 
     // Only UUIDv7 correlation ids are accepted
@@ -280,7 +304,9 @@ mod tests {
     // The Azure id range is absent on a write-model event
     #[test]
     fn azure_write_is_optional() {
-        let Ok(event) = JobsEvent::parse(&valid()) else {
+        let payload = valid();
+
+        let Ok(event) = JobsEvent::parse(&payload) else {
             panic!("event should parse");
         };
 

@@ -50,9 +50,9 @@ async fn process(
     // 1. Validate
     let parsed = JobsEvent::parse(&event.payload)?;
 
-    *correlation_id = Some(parsed.correlation_id.clone());
+    *correlation_id = Some(parsed.correlation_id.to_string());
 
-    let id = parsed.correlation_id.as_str();
+    let id = parsed.correlation_id;
 
     // 2. RECEIVED
     report(
@@ -84,7 +84,7 @@ async fn process(
     .await?;
 
     // 4. Azure procedure, the name comes from the event and is never hardcoded
-    let notes = execute_write_model(&parsed.job.write_model, id, &parsed.records).await?;
+    let notes = execute_write_model(parsed.job.write_model, id, &parsed.records).await?;
 
     // 5. AZURE_WRITE_SUCCEEDED, a replay is a success
     report(

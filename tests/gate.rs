@@ -123,6 +123,23 @@ async fn static_files_are_open_without_cookie() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+// The three static files are sent with a one hour Cache-Control, so browsers reuse them
+#[tokio::test]
+async fn static_files_carry_a_cache_control_header() {
+    for path in ["/global.css", "/logo.png", "/favicon.ico"] {
+        let response = get(path, &[]).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("public, max-age=3600")
+        );
+    }
+}
+
 // An unknown path does not go through the gate and returns the 404 error shape
 #[tokio::test]
 async fn unknown_path_is_not_gated() {

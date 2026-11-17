@@ -8,10 +8,17 @@ use crate::{
     openapi, pages,
 };
 
+// Lets browsers and the CDN reuse a static file for one hour without asking again
+// The urls have no content hash, so a longer time or immutable would keep an old file after a deploy
+const STATIC_CACHE_CONTROL: &str = "public, max-age=3600";
+
 // Serves the precompiled Tailwind stylesheet embedded in the binary
 async fn global_css() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, STATIC_CACHE_CONTROL),
+        ],
         include_str!("../public/global.css"),
     )
 }
@@ -19,7 +26,10 @@ async fn global_css() -> impl IntoResponse {
 // Serves the logo image embedded in the binary
 async fn logo() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "image/png")],
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, STATIC_CACHE_CONTROL),
+        ],
         include_bytes!("../public/logo.png").as_slice(),
     )
 }
@@ -27,7 +37,10 @@ async fn logo() -> impl IntoResponse {
 // Serves the favicon embedded in the binary
 async fn favicon() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "image/x-icon")],
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, STATIC_CACHE_CONTROL),
+        ],
         include_bytes!("../public/favicon.ico").as_slice(),
     )
 }

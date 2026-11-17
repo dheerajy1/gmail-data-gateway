@@ -83,7 +83,7 @@ Jobs-specific additions over recordlog: `clients/gmail.rs`, `clients/google_oaut
 | `GET /api/v1/health` | Gate | JSON health with `data.app` and `data.db`; returns 503 `SERVICE_UNAVAILABLE` while the database is down (`DECIDED`, D43; old response `UNKNOWN`). |
 | `POST /api/v1/auth/login` | Client headers | API login, returns a JWT (`FACT`). |
 | `POST /api/v1/admin/extractMails` | Client headers and JWT | Gmail extraction and publish (section 5). |
-| `GET /global.css`, `/logo.png`, `/favicon.ico` | Public | Embedded assets (`FACT` in recordlog Rust). |
+| `GET /global.css`, `/logo.png`, `/favicon.ico` | Public | Embedded assets (`FACT` in recordlog Rust). Sent with `Cache-Control: public, max-age=3600` (I56, D70). |
 
 ### 4.2 Access gate (`FACT` in old code, `PROPOSED` to mirror recordlog Rust)
 
@@ -123,6 +123,7 @@ JWT: HS256 is `UNVERIFIED` (the old plugin default); issuer `jobs-api-gateway`, 
 - Fixed origin: `http://localhost:3000`.
 - Allowed by suffix: `.trycloudflare.com`, `.devtunnels.ms`, `.vercel.app`, `.dheerajy1dev.dpdns.org`.
 - Credentials allowed. Allowed headers: `Content-Type`, `Authorization`, `X-Client-Id`, `X-Client-Secret`. Methods: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, `OPTIONS`.
+- The preflight answer carries `Access-Control-Max-Age: 3600`, so browsers reuse it for one hour (I57, D70).
 
 ### 4.5 Response envelope (`FACT`)
 

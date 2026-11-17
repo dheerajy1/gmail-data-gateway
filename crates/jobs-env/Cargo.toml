@@ -6,5 +6,5 @@ publish = false
 
 [dependencies]
 envy = "0.4"
-serde = { version = "1.0", features = ["derive"] }
-validator = { version = "0.21", features = ["derive"] }
+serde = { workspace = true }
+validator = { workspace = true }

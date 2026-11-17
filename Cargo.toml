@@ -7,36 +7,65 @@ publish = false
 [workspace]
 members = ["crates/jobs-azure", "crates/jobs-env", "crates/jobs-logging", "crates/jobs-tools", "crates/subscriber", "xtask"]
 
+# Dependencies used by more than one crate, declared once here so their versions and features cannot drift apart
+# Each crate takes one with `workspace = true`, and tokio adds the features it needs
+[workspace.dependencies]
+jobs-azure = { path = "crates/jobs-azure" }
+jobs-env = { path = "crates/jobs-env" }
+jobs-logging = { path = "crates/jobs-logging" }
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"] }
+tokio = "1"
+tracing = "0.1"
+uuid = { version = "1", features = ["v7"] }
+validator = { version = "0.21", features = ["derive"] }
+
 [[bin]]
 name = "main"
 path = "src/main.rs"
 
 [dependencies]
-axum = "0.8"
-tokio = { version = "1", features = ["full"] }
+axum = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["catch-panic", "cors"] }
 vercel_runtime = { version = "2.4", features = ["axum"] }
-jobs-azure = { path = "crates/jobs-azure" }
-jobs-env = { path = "crates/jobs-env" }
-jobs-logging = { path = "crates/jobs-logging" }
-serde = { version = "1.0", features = ["derive"] }
-validator = { version = "0.21", features = ["derive"] }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-tracing = "0.1"
+jobs-azure = { workspace = true }
+jobs-env = { workspace = true }
+jobs-logging = { workspace = true }
+serde = { workspace = true }
+validator = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
 jsonwebtoken = { version = "11", features = ["rust_crypto"] }
 subtle = "2"
-serde_json = "1"
+serde_json = { workspace = true }
 utoipa = "6"
 utoipa-scalar = { version = "0.4", features = ["axum"] }
-tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"] }
+tiberius = { workspace = true }
 bcrypt = "0.19"
 dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "hooks", "signals"] }
 dioxus-ssr = "0.7"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-uuid = { version = "1", features = ["v7"] }
+reqwest = { workspace = true }
+uuid = { workspace = true }
 regex = "1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+# Release build tuned for speed and a small memory footprint
+# panic stays "unwind" on purpose, CatchPanicLayer turns a handler panic into a 500 and needs unwinding
+[profile.release]
+# One codegen unit lets the compiler optimise across the whole crate
+codegen-units = 1
+
+# Fat LTO optimises across every crate in the build, smaller and faster code
+lto = "fat"
+
+# Removes symbol names from the binary, smaller file and faster cold start
+strip = "symbols"

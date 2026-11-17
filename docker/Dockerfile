@@ -12,7 +12,14 @@ COPY src ./src
 COPY public ./public
 COPY xtask ./xtask
 
-RUN cargo build --release --package jobs-api-gateway
+# Needs BuildKit (the default builder since Docker 23.0)
+# The two cache mounts keep the downloaded crates and the build output between builds, so a code change rebuilds only the changed crates
+# --locked builds exactly the versions in Cargo.lock
+# The binary is copied out in the same step, because the cache mount is not part of the image
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target \
+    cargo build --release --locked --package jobs-api-gateway \
+    && cp target/release/main /app/main
 
 FROM debian:bookworm-slim
 
@@ -23,7 +30,12 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=builder /app/target/release/main /app/main
+COPY --from=builder /app/main /app/main
+
+# The API runs as an unprivileged user, so a flaw in it gives no root rights inside the container
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
+USER app
 
 # The API listens on this port outside Vercel, it matches APP_PORT in .env.production
 ENV VERCEL_DEV_PORT=8091

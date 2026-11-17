@@ -79,7 +79,7 @@ fn assert_procedure_name(name: &str) -> Result<&str, String> {
 pub async fn execute_read_model(
     procedure_name: &str,
     correlation_id: &str,
-    records: &[JobRecord],
+    records: &[JobRecord<'_>],
     azure_write: Option<AzureWriteRange>,
 ) -> Result<ReadModelResult, String> {
     let procedure = assert_procedure_name(procedure_name)?;

@@ -744,23 +744,226 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Revisit when**: the chunk size or the reply shape changes in the other project.
 
+## I54. Apply I35 in the code, and fix a duplicate comment and a typo
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: the other project wrote I35 in the doc but never changed the code. In jobs, `src/pages/render.rs` already has `render_document`, which writes the page into one buffer (I35). The duplicate comment and the typo of the other project are not in the jobs files.
+
+**Revisit when**: never, it is already true here.
+
+## I55. Tune the release profile for speed and a small binary
+
+**Before**: `Cargo.toml` had no `[profile.release]`. The Cargo Book lists the release defaults as `lto = false`, 16 codegen units and `strip = "none"`.
+
+**After**: `[profile.release]` sets `codegen-units = 1`, `lto = "fat"` and `strip = "symbols"`. `panic` stays `"unwind"` on purpose: `CatchPanicLayer` turns a handler panic into a 500, and the Rust Performance Book says `panic = "abort"` is only for programs that do not need to unwind.
+
+**Detail**: the Rust Performance Book names `codegen-units = 1`, `lto = "fat"` and `strip = "symbols"` among the options for speed and binary size. Release builds get slower, so `cargo start`, `cargo preview`, the Vercel build and both Docker builds take longer. `cargo dev` uses the dev profile and is not affected. The gain was not measured, because no toolchain is installed here, so compare binary size and `cargo build --release` time before and after.
+
+**Why**: these three settings cost build time and nothing else, and every request runs the resulting code.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: none, this is a build setting.
+
+## I56. Let browsers reuse the static files for one hour
+
+**Before**: `/global.css`, `/logo.png` and `/favicon.ico` were sent with no `Cache-Control`, so every page view could download them again.
+
+**After**: `STATIC_CACHE_CONTROL` in `src/app.rs` is `public, max-age=3600`, and all three handlers send it. `tests/gate.rs` checks the header on all three.
+
+**Detail**: MDN and the Lighthouse guidance only recommend `immutable` with a one year `max-age` for URLs whose name changes when the content changes. These urls have no content hash, so a long cache would keep an old stylesheet after a deploy. One hour is the compromise.
+
+**Why**: a file that is already in the browser cache costs no request at all.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: none.
+
+## I57. Let browsers reuse the CORS preflight answer for one hour
+
+**Before**: `cors_layer` in `src/middleware/cors.rs` sent no `Access-Control-Max-Age`, so browsers fall back to a short default and ask with an OPTIONS request again and again.
+
+**After**: `.max_age(PREFLIGHT_MAX_AGE)` with one hour. `tests/cors.rs` checks the header value `3600`.
+
+**Detail**: the `tower-http` source shows `max_age` takes anything that converts into `MaxAge`, and `Duration` does.
+
+**Why**: every skipped preflight is one request fewer before the real call.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: none.
+
+## I58. Compare the client id and secret in constant time
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs has had it since D35 and D39. `secrets_match` in `src/security.rs` uses `subtle::ConstantTimeEq`, and `subtle` is already a direct dependency.
+
+**Revisit when**: never, it is already true here.
+
+## I59. Render the fixed pages once
+
+**Before**: `GET /` (and `/home`), `GET /about` and `GET /login` built a `VirtualDom` and rendered it on every request, although the output never changes.
+
+**After**: each page module has a `static ...: LazyLock<String>` that renders the page on first use. The handler returns `Html(&'static str)`, so no render and no copy happens per request. `GET /login` still answers a logged in browser with the 302 redirect before it reaches the cached page.
+
+**Detail**: the `dioxus-ssr` docs say a `Renderer` keeps its template cache, but `render_document` makes a new `Renderer` per page, so nothing is reused. The health pages are not cached because their uptime and timestamp change. The cost is three small strings that stay in memory.
+
+**Why**: work whose result never changes should be done once.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S16.
+
+## I60. Serve the Scalar page from one cached `String`
+
+**Before**: `Scalar::with_url` in `utoipa-scalar` 0.4 builds the html when the router is made (at start-up), and its axum route clones that whole text, spec included, for every request.
+
+**After**: `SCALAR_HTML` in `src/openapi/mod.rs` is a `LazyLock<String>` built with `Scalar::new(...).title(...).to_html()` on the first request, and `scalar()` returns `Html(&'static str)`. The `Servable` import is gone. This also moves the one-time build from start-up to the first request, so the process starts a little sooner.
+
+**Detail**: the `axum` feature of `utoipa-scalar` is no longer used by the code, but it was left in `Cargo.toml` so `Cargo.lock` does not change.
+
+**Why**: one copy of the page held for the whole program is cheaper than one new copy per request.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S16.
+
+## I61. Print the health numbers into the page without temporary `String`s
+
+**Before**: `format_number` built a `String` of digits and a second `String` for the result, and `format_latency` allocated a `String` for the dash. Dioxus then copied them into the page.
+
+**After**: both functions return `impl Display`. `Grouped` keeps up to 20 digits in a stack array and writes them with commas straight into the page buffer, and `Latency` writes the number or the dash. The call sites did not change. `tests/format.rs` checks 0, 999, 1,000, 12,345, 1,234,567 and `u64::MAX`.
+
+**Detail**: before this change, I checked the new digit loop against the old function on 200,021 numbers with a small std-only program, and every result was the same.
+
+**Why**: a value that only exists to be printed once does not need a heap copy.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S2.
+
+## I62. One password check for both logins, and it logs the cause
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs has one `verify_password` in `src/security.rs`, used by the login page and by the token login. It runs bcrypt on a blocking thread and checks a dummy hash when the user does not exist (D42).
+
+**Revisit when**: a second password check is added.
+
+## I63. Build the JWT header, keys and rules once
+
+**Before**: every `verify_token` call ran `Validation::new`, `set_issuer` and `DecodingKey::from_secret`, and every `sign_token` call ran `Header::new` and `EncodingKey::from_secret`.
+
+**After**: `src/features/v1/auth/jwt.rs` has `HEADER`, `ENCODING_KEY`, `DECODING_KEY` and `VALIDATION` as `LazyLock` statics.
+
+**Detail**: the `jsonwebtoken` source shows `Validation::new` allocates a `Vec` and a `HashSet` with a `String`, `set_issuer` allocates another set and `String`, and both `from_secret` functions copy the secret. That is about seven allocations on each authenticated request. Not measured. The secret is still read from the env once, so changing it needs a restart, as before.
+
+**Why**: the keys and rules are the same for every request.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S16.
+
+## I64. Declare shared dependencies once in the workspace
+
+**Before**: `axum`, `chrono`, `reqwest`, `serde`, `serde_json`, `tiberius`, `tokio`, `tracing`, `uuid`, `validator` and the three `jobs-*` paths were written out in two to four manifests each.
+
+**After**: the root `Cargo.toml` has `[workspace.dependencies]` for them and every crate uses `{ workspace = true }`. Where a crate needs more features than the shared entry, it adds them next to `workspace = true`: `tokio` with `rt` in `jobs-tools` and `full` in the root package and the subscriber, and `axum` with `ws` in the subscriber tests.
+
+**Detail**: `[package]` and `version` were not moved to `[workspace.package]`, because `semantic-release-cargo` edits the version of `Cargo.toml`. The resolved packages are the same, so `Cargo.lock` does not change for this. All seven manifests were parsed and every `workspace = true` name was checked against the workspace table.
+
+**Why**: one place to change a version or a feature, so crates cannot drift apart.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S17.
+
+## I65. Build the socket frames with a borrowing struct instead of a `Map` and `json!`
+
+**Before**: `Transport::publish_with_timeout` in `crates/subscriber/src/transport.rs` built every publish frame as a `serde_json::Map`. It inserted the keys with `.into()`, and `json!(request.topic)`, `json!(request_id)`, `json!(key)` and `json!(request.headers)` each clone their argument, because `json!` serializes a reference. It then moved the whole record payload into the map and turned it into text with `Value::Object(frame).to_string()`. `send_processed` did the same with `json!` for the acknowledge frame. Every event makes three or four publishes and one acknowledge.
+
+**After**: `PublishFrame` and `ProcessedFrame` are private `#[derive(Serialize)]` structs whose fields are borrowed from the request. `serde_json::to_string(&frame)` writes straight into the output text. No map is built, no field is cloned, and the payload is borrowed instead of moved. `key` and `headers` are `Option` with `skip_serializing_if`, so they are left out when missing, as before. The existing frame tests in `transport.rs` and `tests/gateway_ws.rs` still read the same field names.
+
+**Detail**: the saving is reasoned, not measured: one `Map`, five key `String`s and up to four field clones per publish. The key order in the text changes, which JSON readers do not care about. The `Value` import stays because `PublishRequest.value` is still a `Value`. The `json!` import moved into the test module, the only place that still uses it there.
+
+**Why**: a struct that borrows its fields lets serde write the text once, where a `Value` tree forces a copy of every field before it is written.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
+## I65.1. Keep the `Cow` in `clean_text` so clean text is not copied
+
+**Only in jobs-api-gateway-rust.**
+
+**Before**: `clean_text` in `src/features/v1/extract_mails/reader.rs` ended its first step with `pattern.replace_all(input, "").into_owned()`. `replace_all` returns a `Cow` that borrows the input when nothing matched, and `into_owned()` turned that borrow into a new `String` every time. Every mail reads four texts (snippet, From, Subject, Date), and almost none of them hold a control character.
+
+**After**: the `Cow` is kept, so a text with nothing to remove is not copied in this step. The fallback branch without the regex builds an owned `String`, and a `Cow::Owned` wraps it. The second step still builds the one cleaned `String` (I30.1). A test checks that plain text, including accented letters, comes back unchanged.
+
+**Detail**: it saves one `String` per cleaned text, up to four per mail and 400 per list page of 100 mails. Reasoned, not measured.
+
+**Why**: the standard library hands out a `Cow` so the caller can skip a copy, and `into_owned()` throws that away.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S12.
+
+## I65.2. Borrow the event texts from the payload in the subscriber
+
+**Only in jobs-api-gateway-rust.**
+
+**Before**: `JobsEvent`, `JobModels`, `JobRecord` and `StatusEvent` in `crates/subscriber/src/event.rs` and `status.rs` owned their texts. Parsing an event of 100 mails copied five texts per record (500 `String`s), plus the ids and procedure names, and the originals in the payload stayed alive next to the copies. The payload is already kept for the retry path (I22), so the copies were pure extra.
+
+**After**: the fields are `&'a str` and the structs carry the lifetime `'a`. serde borrows `&'a str` fields from a `&'a Value` without copying, because `Value` already holds the unescaped text. `parse` takes `&'a Value`, and the handlers, `execute_write_model` and `execute_read_model` take `&[JobRecord<'_>]`. `StatusEvent.details` stays an owned `Value`, because `&Value` cannot be deserialized. A test compares the address of a record id in the event with the address in the payload.
+
+**Detail**: an event now lives no longer than its payload. In the handlers the payload belongs to the gateway event, which outlives the parsing, so no code needed a longer life. `JobsEvent` and the three other structs keep `Clone`, which copies only the references. The error text of a wrong type is still the generic one, so no mail text reaches a log (rule 4). The saving is reasoned, not measured.
+
+**Why**: a value that is read once and dropped does not need its own copy of data that is already in memory.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10 and S17.1.
+
+## I65.3. Build the Docker images from a cache, locked, and run them as a normal user
+
+**Only in jobs-api-gateway-rust.**
+
+**Before**: both Dockerfiles ran `cargo build --release` with no cache between builds, so every image build downloaded and compiled all dependencies again, even for a one line change. The build did not use `--locked`, so a stale `Cargo.lock` could be changed silently, and the container ran as root.
+
+**After**: the build step uses BuildKit cache mounts for `/usr/local/cargo/registry` and `/app/target`, runs `cargo build --release --locked`, and copies the binary out in the same `RUN`, because a cache mount is not part of the image. The final stage creates the system user `app` (uid 10001, no home, no login shell) and runs the binary as that user. `docs/BUILD.md` section 6 names BuildKit.
+
+**Detail**: BuildKit is the default builder since Docker 23.0. Neither process writes files, so the unprivileged user needs no writable folder (checked in `src` and `crates`). The first build after this change is as slow as before, and later builds are faster. The size of the gain was not measured. The `Dockerfile` of the API was not built, as with I50. `Dockerfile.subscriber` must be built and started by hand once.
+
+**Why**: a build that reuses its work is faster to repeat, `--locked` makes the image match the lock file, and a process that does not need root should not have it.
+
+**Check**: `cargo verify` passes. Build the subscriber image and start the container by hand.
+
+**Rule**: none.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34), one page-sized copy per page view (I35), the fixed page texts in the component props (I36), the icon class (I38), the regrowing buffer in `format_number` (I40), a second copy of every test response body (I42, tests only, reasoned and not measured), a heap Vec for three fixed headers in the authorization, CORS and gate tests (I44, I45, I46, tests only, not measured), the OpenAPI document rebuilt on every request (I37, a trade of memory for speed).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34), one page-sized copy per page view (I35), the fixed page texts in the component props (I36), the icon class (I38), the regrowing buffer in `format_number` (I40), a second copy of every test response body (I42, tests only, reasoned and not measured), a heap Vec for three fixed headers in the authorization, CORS and gate tests (I44, I45, I46, tests only, not measured), the OpenAPI document rebuilt on every request (I37, a trade of memory for speed), a page rendered per view for the home, about and login pages (I59), the Scalar page cloned per request (I60), about seven allocations per signed or verified token (I63), the temporary digit and dash Strings in the health pages (I61), a Map and up to four field clones per socket frame (I65), a copy of every clean mail text (I65.1), and 500 text copies per event of 100 mails (I65.2).
 - Processes: the extra `sh` process is gone (I8).
 - Secrets: the env type no longer prints or copies its secrets (I24), and neither do the client headers (I26) or the api user (I28).
 - Duplicate code: the client id and secret check lives in one function used by both the extractor and the gate (I39). In the tests, the Bearer header line is written once in the extractor tests (I48), and the test client id comes from one constant (I49).
-- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23). The subscriber image names its own TLS provider (`ring`), so it no longer crashes in a loop at start (I50). The subscriber lives in `crates/` next to the other crates (I52).
-- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project. Also skipped: a second logging crate (I51) and chunked publishing (I53), because jobs already has both. Also skipped: moving `xtask` into `crates/`, because a move silently breaks the docker commands (I52).
+- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23). The subscriber image names its own TLS provider (`ring`), so it no longer crashes in a loop at start (I50). The subscriber lives in `crates/` next to the other crates (I52). The fixed pages, the Scalar page and the JWT keys are built once instead of on every request (I59, I60, I63). Browsers keep the static files and the CORS preflight answer for an hour (I56, I57). The release profile uses one codegen unit, fat LTO and stripped symbols (I55). Both Docker builds reuse their dependency cache, build with `--locked` and run as a normal user (I65.3).
+- Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project. Also skipped: a second logging crate (I51) and chunked publishing (I53), because jobs already has both. Also skipped: moving `xtask` into `crates/`, because a move silently breaks the docker commands (I52). Also skipped from the 2026-11-17 pass: I54, I58 and I62, because jobs already has them. Also considered and skipped, because nothing here can measure the gain or the change needs a `Cargo.lock` edit: HTTP/2 in `reqwest`, a faster allocator such as `mimalloc`, `MALLOC_ARENA_MAX`, a current-thread tokio runtime, a limit on tasks per event, a workspace `[lints]` table (the `unsafe` env setup in `tests/common/mod.rs` blocks `unsafe_code = "forbid"`), borrowing the Gmail reply JSON, and `Arc<str>` for the gateway token.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change. I54 to I65 (2026-11-17): I55 to I57, I59 to I61, I63 to I65 applied, I54, I58 and I62 skipped. I65.1 to I65.3 exist only in jobs. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. Both Docker images must be built by hand after I65.3.
 
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): C-CALLER-CONTROL, C-GENERIC.
 - [The Rust Performance Book, Heap Allocations](https://nnethercote.github.io/perf-book/heap-allocations.html)
+- [The Rust Performance Book, Build Configuration](https://nnethercote.github.io/perf-book/build-configuration.html) and [Cargo Book, Profiles](https://doc.rust-lang.org/cargo/reference/profiles.html): I55.
+- [MDN, Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control): I56. `immutable` is for urls that change with their content.
+- [Cargo Book, Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html): I64. `[workspace.dependencies]`.
+- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): I65.2. `&'a str` fields borrow from the input, and `#[serde(borrow)]` asks for the same on other types.
+- [Docker, Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): I65.3. Cache mounts for package managers.

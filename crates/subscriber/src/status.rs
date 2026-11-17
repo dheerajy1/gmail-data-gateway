@@ -51,14 +51,15 @@ pub enum PipelineStatus {
 }
 
 // A status event as consumed from the status topic (SPEC section 6)
+// Its texts are borrowed from the payload, so it lives no longer than the payload
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StatusEvent {
+pub struct StatusEvent<'a> {
     // UUIDv7 of this status event
-    pub event_id: String,
+    pub event_id: &'a str,
 
     // UUIDv7 of the chunk the status belongs to
-    pub correlation_id: String,
+    pub correlation_id: &'a str,
 
     // Stage that reports
     pub stage: PipelineStage,
@@ -67,7 +68,7 @@ pub struct StatusEvent {
     pub status: PipelineStatus,
 
     // ISO timestamp of the status
-    pub timestamp: String,
+    pub timestamp: &'a str,
 
     // Sequence number, the database assigns it so it is normally null
     #[serde(default)]
@@ -78,17 +79,17 @@ pub struct StatusEvent {
     pub details: Option<Value>,
 }
 
-impl StatusEvent {
+impl<'a> StatusEvent<'a> {
     // Validates a payload and returns the status event, the error never contains mail content
-    pub fn parse(payload: &Value) -> Result<Self, String> {
+    pub fn parse(payload: &'a Value) -> Result<Self, String> {
         let event = Self::deserialize(payload)
             .map_err(|error| format!("invalid status event: {}", describe_shape(&error)))?;
 
-        if !is_uuid_v7(&event.event_id) {
+        if !is_uuid_v7(event.event_id) {
             return Err("invalid status event: eventId must be a uuid v7".to_string());
         }
 
-        if !is_uuid_v7(&event.correlation_id) {
+        if !is_uuid_v7(event.correlation_id) {
             return Err("invalid status event: correlationId must be a uuid v7".to_string());
         }
 
@@ -203,7 +204,9 @@ mod tests {
     // A valid payload parses
     #[test]
     fn parses_a_valid_status_event() {
-        let Ok(event) = StatusEvent::parse(&valid()) else {
+        let payload = valid();
+
+        let Ok(event) = StatusEvent::parse(&payload) else {
             panic!("valid status rejected");
         };
 

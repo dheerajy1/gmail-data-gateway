@@ -4,7 +4,8 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -28,6 +29,31 @@ pub struct PublishRequest {
 
     // Optional Kafka headers, such as the retry count
     pub headers: HashMap<String, String>,
+}
+
+// The publish frame as it goes over the socket, every field is borrowed from the request
+// Serializing this writes straight into the output text, so no field is cloned and no map is built
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublishFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    request_id: &'a str,
+    topic: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+    value: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headers: Option<&'a HashMap<String, String>>,
+}
+
+// The acknowledge frame that tells the gateway an event is fully processed
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessedFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    correlation_id: &'a str,
 }
 
 // Waiting publish, resolved when the gateway answers with the same request id
@@ -65,20 +91,16 @@ impl Transport {
         // Transport request id only, not the pipeline correlation id
         let request_id = Uuid::now_v7().to_string();
 
-        let mut frame = Map::new();
-        frame.insert("type".into(), json!("publish"));
-        frame.insert("requestId".into(), json!(request_id));
-        frame.insert("topic".into(), json!(request.topic));
-
-        if let Some(key) = &request.key {
-            frame.insert("key".into(), json!(key));
-        }
-
-        frame.insert("value".into(), request.value);
-
-        if !request.headers.is_empty() {
-            frame.insert("headers".into(), json!(request.headers));
-        }
+        // Headers are left out of the frame when there are none
+        let frame = serde_json::to_string(&PublishFrame {
+            kind: "publish",
+            request_id: &request_id,
+            topic: &request.topic,
+            key: request.key.as_deref(),
+            value: &request.value,
+            headers: (!request.headers.is_empty()).then_some(&request.headers),
+        })
+        .map_err(|error| error.to_string())?;
 
         let (sender, receiver) = oneshot::channel();
 
@@ -93,11 +115,7 @@ impl Transport {
         );
 
         // A closed queue means the socket is gone
-        if self
-            .outbound
-            .send(Value::Object(frame).to_string())
-            .is_err()
-        {
+        if self.outbound.send(frame).is_err() {
             self.remove_pending(&request_id);
 
             return Err("WebSocket not open".to_string());
@@ -159,10 +177,14 @@ impl Transport {
 
     // Tells the gateway the event was fully processed so it can commit the offset
     pub fn send_processed(&self, correlation_id: &str) -> Result<(), String> {
-        let frame = json!({ "type": "processed", "correlationId": correlation_id });
+        let frame = serde_json::to_string(&ProcessedFrame {
+            kind: "processed",
+            correlation_id,
+        })
+        .map_err(|error| error.to_string())?;
 
         self.outbound
-            .send(frame.to_string())
+            .send(frame)
             .map_err(|_| "WebSocket not open; cannot send processed ACK".to_string())?;
 
         tracing::info!(
@@ -187,6 +209,8 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use serde_json::json;
 
     use super::*;
 

@@ -2,9 +2,14 @@ pub mod errors;
 
 use std::sync::LazyLock;
 
-use axum::{Router, http::header, response::IntoResponse, routing::get};
+use axum::{
+    Router,
+    http::header,
+    response::{Html, IntoResponse},
+    routing::get,
+};
 use utoipa::OpenApi;
-use utoipa_scalar::{Scalar, Servable};
+use utoipa_scalar::Scalar;
 
 use self::errors::ErrorExamples;
 
@@ -44,9 +49,19 @@ async fn spec() -> impl IntoResponse {
     )
 }
 
+// The Scalar page with the spec inside, built on the first request and then reused for every request
+// Scalar's own axum route clones this whole text on every request, and builds it when the router is made, so the page is served from here instead
+static SCALAR_HTML: LazyLock<String> =
+    LazyLock::new(|| Scalar::new(ApiDoc::openapi()).title(TITLE).to_html());
+
+// GET /openapi serves the Scalar UI, the cached text is lent to the response
+async fn scalar() -> Html<&'static str> {
+    Html(SCALAR_HTML.as_str())
+}
+
 // Routes of the docs, GET /openapi serves the Scalar UI and GET /openapi/json the spec
 pub fn router() -> Router {
     Router::new()
+        .route("/openapi", get(scalar))
         .route("/openapi/json", get(spec))
-        .merge(Scalar::with_url("/openapi", ApiDoc::openapi()).title(TITLE))
 }

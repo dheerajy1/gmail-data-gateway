@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::LazyLock};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use jsonwebtoken::{
@@ -20,6 +20,29 @@ pub const ISSUER: &str = "jobs-api-gateway";
 // Token lifetime of one day (SPEC section 4.3)
 const TOKEN_LIFETIME_SECONDS: u64 = 86_400;
 
+// Token header, built once because Header::new allocates the type text on every call
+static HEADER: LazyLock<Header> = LazyLock::new(|| Header::new(Algorithm::HS256));
+
+// Signing key, built once because from_secret copies the secret on every call
+static ENCODING_KEY: LazyLock<EncodingKey> =
+    LazyLock::new(|| EncodingKey::from_secret(env().jwt_secret.as_bytes()));
+
+// Verifying key, built once for the same reason
+static DECODING_KEY: LazyLock<DecodingKey> =
+    LazyLock::new(|| DecodingKey::from_secret(env().jwt_secret.as_bytes()));
+
+// Verification rules, built once because Validation::new and set_issuer allocate their sets on every call
+static VALIDATION: LazyLock<Validation> = LazyLock::new(|| {
+    let mut validation = Validation::new(Algorithm::HS256);
+
+    validation.set_issuer(&[ISSUER]);
+
+    // No grace period after expiry
+    validation.leeway = 0;
+
+    validation
+});
+
 // Signs a token for an api user and returns it with its expiry time
 pub fn sign_token(username: &str, role: &str) -> Result<LoginData, ApiError> {
     let issued_at = Utc::now().timestamp().unsigned_abs();
@@ -33,12 +56,8 @@ pub fn sign_token(username: &str, role: &str) -> Result<LoginData, ApiError> {
         exp,
     };
 
-    let token = encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(env().jwt_secret.as_bytes()),
-    )
-    .map_err(|_| ApiError::from_entry(internal_server_error::TOKEN_SIGNING_FAILED))?;
+    let token = encode(&HEADER, &claims, &ENCODING_KEY)
+        .map_err(|_| ApiError::from_entry(internal_server_error::TOKEN_SIGNING_FAILED))?;
 
     let expires_at = i64::try_from(exp)
         .ok()
@@ -51,21 +70,10 @@ pub fn sign_token(username: &str, role: &str) -> Result<LoginData, ApiError> {
 
 // Verifies the signature, issuer and expiry of a token and returns its claims (D36, D38)
 pub fn verify_token(token: &str) -> Result<JwtClaims<'static>, ApiError> {
-    let mut validation = Validation::new(Algorithm::HS256);
-
-    validation.set_issuer(&[ISSUER]);
-
-    // No grace period after expiry
-    validation.leeway = 0;
-
-    decode::<JwtClaims<'static>>(
-        token,
-        &DecodingKey::from_secret(env().jwt_secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|error| match error.kind() {
-        ErrorKind::ExpiredSignature => ApiError::from_entry(unauthorized::EXPIRED_TOKEN),
-        _ => ApiError::from_entry(unauthorized::INVALID_TOKEN),
-    })
+    decode::<JwtClaims<'static>>(token, &DECODING_KEY, &VALIDATION)
+        .map(|data| data.claims)
+        .map_err(|error| match error.kind() {
+            ErrorKind::ExpiredSignature => ApiError::from_entry(unauthorized::EXPIRED_TOKEN),
+            _ => ApiError::from_entry(unauthorized::INVALID_TOKEN),
+        })
 }

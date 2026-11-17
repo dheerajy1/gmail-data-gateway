@@ -389,7 +389,128 @@ async fn publish(logs: &[String], config: &PublishConfig<'_>, gateway: &GatewayT
 
 **Not yet following it**: `sign_token` and `verify_token` in `src/features/v1/auth/jwt.rs` read `env().jwt_secret`, `src/clients/gmail.rs` reads `env().google_appid`, and the `post_to_gateway` wrapper in `kafka_gateway.rs` reads the env through `gateway_target_from_env()`. **Revisit when**: a test needs a different secret or app id than the env gives.
 
+## S15. Compare secrets with a constant-time function, never with `==`
+
+**Rule**: compare a secret, token or key with `subtle::ConstantTimeEq`, not with `==` or `!=`. When two secrets are checked together, join the results with `&`, so the second check is not skipped when the first fails.
+
+**Why**: `==` on strings or bytes stops at the first byte that differs, so a wrong first byte is answered a little faster than a wrong last byte. An attacker who measures that can learn a secret one byte at a time. The `subtle` crate exists for this, and several Rust crates that check tokens and signatures use `ConstantTimeEq`.
+
+**Bad**
+
+```rust
+if given_secret != env.client_secret {
+    return Err(rejected());
+}
+```
+
+**Good**
+
+```rust
+use subtle::ConstantTimeEq;
+
+let secret_ok = given_secret.as_bytes().ct_eq(env.client_secret.as_bytes());
+let id_ok = given_id.as_bytes().ct_eq(env.client_id.as_bytes());
+// One & compares both, a && would skip the secret when the id is wrong
+if !bool::from(id_ok & secret_ok) {
+    return Err(rejected());
+}
+```
+
+**Found in**: `secrets_match` in `src/security.rs`, used by `check_client_headers` in `src/middleware/no_auth.rs` (D35, D39). Jobs followed it already, so no code changed for this rule.
+
+## S16. Build fixed output once in a `LazyLock` and lend it as `&'static`
+
+**Rule**: output that is the same for every request (a page, a JSON document, a set of keys) is built once in a `static LazyLock` and lent to the response. Do not use this for output that changes, such as the health pages.
+
+**Why**: a page, a JSON document or a set of keys that is the same for every request should be built on the first request and reused. A handler that returns `Html(&'static str)` does no work and no copy per request.
+
+**Bad**
+
+```rust
+async fn about() -> Html<String> {
+    render_with_props(About, props())
+}
+```
+
+**Good**
+
+```rust
+static ABOUT_HTML: LazyLock<String> = LazyLock::new(|| render_with_props(About, props()).0);
+
+async fn about() -> Html<&'static str> {
+    Html(ABOUT_HTML.as_str())
+}
+```
+
+**Found in**: `src/pages/home.rs`, `about.rs`, `login.rs`, `src/openapi/mod.rs` and the keys in `src/features/v1/auth/jwt.rs` (I59, I60, I63).
+
+## S17. Declare a dependency used by more than one crate once, in `[workspace.dependencies]`
+
+**Rule**: a dependency that two or more manifests use is written once in the root `[workspace.dependencies]`, and every crate says `{ workspace = true }`. Keep `version` out of `[workspace.package]` while a release tool edits the version in `Cargo.toml`.
+
+**Why**: the Cargo Book lets a workspace declare a dependency once. Crates then write `workspace = true`, so versions and features cannot drift apart.
+
+**Bad**
+
+```toml
+# in two manifests
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+```
+
+**Good**
+
+```toml
+# root Cargo.toml
+[workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# every crate
+chrono = { workspace = true }
+```
+
+**Found in**: the root `Cargo.toml` and the manifests under `crates/` and `xtask/` (I64).
+
+## S17.1. Read a value that is used once with borrowed fields, not with owned ones
+
+**Only in jobs-api-gateway-rust.**
+
+**Rule**: when a struct is read from input that stays alive while the struct is used, give its text fields the type `&'a str`. serde borrows them from the input, and a `&'a Value` input works too. Keep an owned field only where the data has no borrowed form, such as an owned `Value`.
+
+**Why**: serde's lifetimes guide says a `&'a str` field borrows from the input when the format can lend it, and `serde_json::Value` always can, because it already holds the unescaped text. An owned `String` field copies text that is already in memory. The cost is the lifetime parameter: the value cannot outlive its input, and a test must keep the input in a variable.
+
+**Bad**
+
+```rust
+#[derive(Deserialize)]
+struct JobRecord {
+    id: String,
+    snippet: String,
+}
+```
+
+**Good**
+
+```rust
+#[derive(Deserialize)]
+struct JobRecord<'a> {
+    id: &'a str,
+    snippet: &'a str,
+}
+
+// A nested struct that carries the lifetime asks serde to borrow it too
+#[derive(Deserialize)]
+struct JobsEvent<'a> {
+    #[serde(borrow)]
+    records: Vec<JobRecord<'a>>,
+}
+```
+
+**Found in**: `JobsEvent`, `JobModels` and `JobRecord` in `crates/subscriber/src/event.rs` and `StatusEvent` in `crates/subscriber/src/status.rs` (I65.2).
+
 ## Sources
 
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/): S1 follows C-CALLER-CONTROL and C-GENERIC.
 - [The Rust Performance Book, Heap Allocations](https://nnethercote.github.io/perf-book/heap-allocations.html): heap allocations are moderately expensive; profile before removing clones.
+- [`subtle` crate](https://docs.rs/subtle): S15. Constant-time equality for secrets.
+- [Cargo Book, Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html): S17. `[workspace.dependencies]` and `workspace = true`.
+- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): S17.1. Borrowing data in a derived impl.

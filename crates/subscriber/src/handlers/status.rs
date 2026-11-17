@@ -24,26 +24,26 @@ pub async fn handle_status_event(event: GatewayEvent) {
         let status_event = StatusEvent::parse(&event.payload)?;
 
         ids = Some((
-            status_event.event_id.clone(),
-            status_event.correlation_id.clone(),
+            status_event.event_id.to_string(),
+            status_event.correlation_id.to_string(),
         ));
 
         let stage = as_text(&status_event.stage)?;
         let status = as_text(&status_event.status)?;
 
         let applied = apply_status(
-            &status_event.event_id,
-            &status_event.correlation_id,
+            status_event.event_id,
+            status_event.correlation_id,
             &stage,
             &status,
-            &status_event.timestamp,
+            status_event.timestamp,
             status_event.details.as_ref(),
         )
         .await?;
 
         event
             .transport
-            .send_processed(&status_event.correlation_id)?;
+            .send_processed(status_event.correlation_id)?;
 
         tracing::info!(
             target: LOG_TARGET,

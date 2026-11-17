@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-jobs-env = { path = "../crates/jobs-env" }
+jobs-env = { workspace = true }
 dotenvy = "0.15"

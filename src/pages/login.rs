@@ -1,8 +1,10 @@
+use std::sync::LazyLock;
+
 use axum::{
     Form, Router,
     extract::rejection::FormRejection,
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::get,
 };
 use validator::Validate;
@@ -24,6 +26,17 @@ use crate::{
 // Plain auth cookie like Elysia, valid for one day and only sent over https
 const AUTH_COOKIE: &str = "auth=ok; HttpOnly; SameSite=Strict; Max-Age=86400; Path=/; Secure";
 
+// The login form never changes, so it is rendered once on the first request and reused
+static LOGIN_HTML: LazyLock<String> = LazyLock::new(|| {
+    render_with_props(
+        Login,
+        LoginProps {
+            title: "Login | Gmail data gateway API",
+        },
+    )
+    .0
+});
+
 // Routes of the Login page
 pub fn router() -> Router {
     Router::new().route("/login", get(login).post(login_submit))
@@ -35,13 +48,8 @@ async fn login(headers: HeaderMap) -> Response {
         return (StatusCode::FOUND, [(header::LOCATION, "/")]).into_response();
     }
 
-    render_with_props(
-        Login,
-        LoginProps {
-            title: "Login | Gmail data gateway API",
-        },
-    )
-    .into_response()
+    // The cached page is lent to the response, so nothing is rendered or copied per request
+    Html(LOGIN_HTML.as_str()).into_response()
 }
 
 // POST /login, browser form submit only

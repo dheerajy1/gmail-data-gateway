@@ -48,9 +48,9 @@ async fn process(
     // 1. Validate
     let parsed = JobsEvent::parse(&event.payload)?;
 
-    *correlation_id = Some(parsed.correlation_id.clone());
+    *correlation_id = Some(parsed.correlation_id.to_string());
 
-    let id = parsed.correlation_id.as_str();
+    let id = parsed.correlation_id;
 
     // 2. READ_MODEL_STARTED
     report(
@@ -68,7 +68,7 @@ async fn process(
 
     // 3. PostgreSQL procedure, the name comes from the event and is never hardcoded
     let applied = execute_read_model(
-        &parsed.job.read_model,
+        parsed.job.read_model,
         id,
         &parsed.records,
         parsed.azure_write,

@@ -1,4 +1,4 @@
-use std::{sync::LazyLock, time::Duration};
+use std::{borrow::Cow, sync::LazyLock, time::Duration};
 
 use chrono::{DateTime, FixedOffset};
 use regex::Regex;
@@ -103,9 +103,15 @@ struct Page {
 
 // Removes control and invisible characters, collapses whitespace and trims (SPEC section 5.3)
 fn clean_text(input: &str) -> String {
-    let stripped = match CONTROL_CHARS.as_ref() {
-        Some(pattern) => pattern.replace_all(input, "").into_owned(),
-        None => input.chars().filter(|c| !c.is_control()).collect(),
+    // replace_all lends the input back when it finds nothing to remove, so most texts are not copied here
+    let stripped: Cow<'_, str> = match CONTROL_CHARS.as_ref() {
+        Some(pattern) => pattern.replace_all(input, ""),
+        None => Cow::Owned(
+            input
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>(),
+        ),
     };
 
     // One String is built in a single pass, with one space between the words
@@ -319,6 +325,13 @@ mod tests {
         assert_eq!(clean_text("tab\tseparated\u{a0}text"), "tabseparated text");
         assert_eq!(clean_text(""), "");
         assert_eq!(clean_text("   "), "");
+    }
+
+    // Plain text with nothing to remove comes back the same
+    #[test]
+    fn clean_text_keeps_plain_text() {
+        assert_eq!(clean_text("Hello world"), "Hello world");
+        assert_eq!(clean_text("Zażółć gęślą"), "Zażółć gęślą");
     }
 
     // A numeric offset is converted to India time
