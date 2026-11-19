@@ -1112,6 +1112,14 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: none.
 
+## I82. Pass the Azure id range to the read-model procedure
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `execute_read_model` in `crates/subscriber/src/postgres.rs` already passes the range: `CALL {procedure}($1::text::uuid, $2::text::jsonb, $3::int, $4::int, NULL, NULL, NULL)`, with the four values bound in the same order (listed in `docs/SPEC.md`). The other project had bound the range without using it, and fixed that.
+
+**Revisit when**: the jobs procedure signature changes.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
@@ -1128,14 +1136,14 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 - Nothing in this pass was compiled where it was written (no network, no registry). Every changed file was formatted with `rustfmt --edition 2024` and read line by line, so `cargo verify` and a Docker build by hand are the first real check. `Cargo.lock` does not change, because no dependency was added or removed.
 - Allocations removed, all reasoned and none measured: the topic, key, header and `Map` copies of every publish (I68), the whole payload copy for the read-model publish, at least 1,000 `String`s for a chunk of 100 mails (I68.1), the owned failure context and its topic, id and offset copies (I69), two `String`s and two `Value`s per status event for the stage and status names (I70), one `String` per cut text (I71), the topic clones from `env()` per event (I72) and the owned panic text (I77).
 - Tests: the subscriber crate went from 71 to 88 tests, counted by reading. The new ones cover the frames, `truncate_chars`, the stage and status names, the status event struct, the payload view and the failure path of the handlers.
-- Applied from the other project: I66 to I72, I76, I77 and I81. Jobs-only: I68.1. Already here: I73, I74, I75, I78 and I79. Skipped: I80, because a test reads the reply fields.
+- Applied from the other project: I66 to I72, I76, I77 and I81. Jobs-only: I68.1. Already here: I73, I74, I75, I78, I79 and I82. Skipped: I80, because a test reads the reply fields.
 - Renumbered: I65.2 is now I66, I65.3 is now I67 and S17.1 is now S18, because the other project got the same changes. Older decisions keep the old numbers, because they record what was true then.
 - Skipped on purpose: rate limiting for the login (I74), and moving the `reqwest` client `expect` out of its `LazyLock`, because a bug at start-up is a panic by S7.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change. I54 to I65 (2026-11-17): I55 to I57, I59 to I61, I63 to I65 applied, I54, I58 and I62 skipped. I65.1 exists only in jobs, and I65.2 and I65.3 were renumbered to I66 and I67 on 2026-11-19, when the other project got the same changes. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. I66 to I81 (2026-11-19): I66 to I72, I76, I77 and I81 applied, with the jobs-only I68.1, I73 to I75, I78 and I79 skipped because jobs already has them, and I80 skipped. Nothing of the 2026-11-19 pass was compiled either. Both Docker images must be built by hand after I67.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change. I54 to I65 (2026-11-17): I55 to I57, I59 to I61, I63 to I65 applied, I54, I58 and I62 skipped. I65.1 exists only in jobs, and I65.2 and I65.3 were renumbered to I66 and I67 on 2026-11-19, when the other project got the same changes. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. I66 to I82 (2026-11-19): I66 to I72, I76, I77 and I81 applied, with the jobs-only I68.1, I73 to I75, I78, I79 and I82 skipped because jobs already has them, and I80 skipped. Nothing of the 2026-11-19 pass was compiled either. Both Docker images must be built by hand after I67.
 
 ## Sources
 
