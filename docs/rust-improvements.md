@@ -308,6 +308,8 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Revisit when**: the failure path no longer needs the original payload after step 6.
 
+**Update (2026-11-19)**: the copy is gone anyway, through I68.1. `with_azure_write` now lends the payload as a view that writes the range while the frame is written, so the original payload is not edited and the retry path stays correct.
+
 ## I23. start and preview build in release mode before they run
 
 **Before**: `cargo start` and `cargo preview` called `run_built`, which only ran `target/release/main`. It stopped with "run `cargo build-prod` first" when the binary was missing, and it could run an old build after the code had changed.
@@ -910,31 +912,27 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: see S12.
 
-## I65.2. Borrow the event texts from the payload in the subscriber
-
-**Only in jobs-api-gateway-rust.**
+## I66. Borrow the event texts from the payload in the subscriber
 
 **Before**: `JobsEvent`, `JobModels`, `JobRecord` and `StatusEvent` in `crates/subscriber/src/event.rs` and `status.rs` owned their texts. Parsing an event of 100 mails copied five texts per record (500 `String`s), plus the ids and procedure names, and the originals in the payload stayed alive next to the copies. The payload is already kept for the retry path (I22), so the copies were pure extra.
 
 **After**: the fields are `&'a str` and the structs carry the lifetime `'a`. serde borrows `&'a str` fields from a `&'a Value` without copying, because `Value` already holds the unescaped text. `parse` takes `&'a Value`, and the handlers, `execute_write_model` and `execute_read_model` take `&[JobRecord<'_>]`. `StatusEvent.details` stays an owned `Value`, because `&Value` cannot be deserialized. A test compares the address of a record id in the event with the address in the payload.
 
-**Detail**: an event now lives no longer than its payload. In the handlers the payload belongs to the gateway event, which outlives the parsing, so no code needed a longer life. `JobsEvent` and the three other structs keep `Clone`, which copies only the references. The error text of a wrong type is still the generic one, so no mail text reaches a log (rule 4). The saving is reasoned, not measured.
+**Detail**: an event now lives no longer than its payload. In the handlers the payload belongs to the gateway event, which outlives the parsing, so no code needed a longer life. `JobsEvent` and the three other structs keep `Clone`, which copies only the references. The error text of a wrong type is still the generic one, so no mail text reaches a log (rule 4). The saving is reasoned, not measured. The other project got the same change on 2026-11-19, so this entry was I65.2 until then.
 
 **Why**: a value that is read once and dropped does not need its own copy of data that is already in memory.
 
 **Check**: `cargo verify` passes.
 
-**Rule**: see S10 and S17.1.
+**Rule**: see S10 and S18.
 
-## I65.3. Build the Docker images from a cache, locked, and run them as a normal user
-
-**Only in jobs-api-gateway-rust.**
+## I67. Build the Docker images from a cache, locked, and run them as a normal user
 
 **Before**: both Dockerfiles ran `cargo build --release` with no cache between builds, so every image build downloaded and compiled all dependencies again, even for a one line change. The build did not use `--locked`, so a stale `Cargo.lock` could be changed silently, and the container ran as root.
 
 **After**: the build step uses BuildKit cache mounts for `/usr/local/cargo/registry` and `/app/target`, runs `cargo build --release --locked`, and copies the binary out in the same `RUN`, because a cache mount is not part of the image. The final stage creates the system user `app` (uid 10001, no home, no login shell) and runs the binary as that user. `docs/BUILD.md` section 6 names BuildKit.
 
-**Detail**: BuildKit is the default builder since Docker 23.0. Neither process writes files, so the unprivileged user needs no writable folder (checked in `src` and `crates`). The first build after this change is as slow as before, and later builds are faster. The size of the gain was not measured. The `Dockerfile` of the API was not built, as with I50. `Dockerfile.subscriber` must be built and started by hand once.
+**Detail**: BuildKit is the default builder since Docker 23.0. Neither process writes files, so the unprivileged user needs no writable folder (checked in `src` and `crates`). The first build after this change is as slow as before, and later builds are faster. The size of the gain was not measured. The `Dockerfile` of the API was not built, as with I50. `Dockerfile.subscriber` must be built and started by hand once. The other project got the same change on 2026-11-19, so this entry was I65.3 until then.
 
 **Why**: a build that reuses its work is faster to repeat, `--locked` makes the image match the lock file, and a process that does not need root should not have it.
 
@@ -942,21 +940,202 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Rule**: none.
 
+## I68. Write any value straight into the publish frame, and send status events as a struct
+
+**Before**: `PublishRequest` in `crates/subscriber/src/transport.rs` owned its `topic` and `key` as `String`, its `headers` as a `HashMap<String, String>` and its `value` as a `serde_json::Value`. `publish_status` built each status event as a `Map` with one `json!` per field (each clones its argument) and `to_string()` on the topic and the key. The retry and dead letter paths built a `HashMap` of up to six headers with `to_string()` on every key.
+
+**After**: `PublishRequest<'a, T: ?Sized>` borrows everything: `topic: &'a str`, `key: Option<&'a str>`, `value: &'a T` and `headers: &'a [(&'a str, &'a str)]`. `Transport::publish` is generic over `T: Serialize + ?Sized`, and the headers are written as a JSON object by `Serializer::collect_map` from the pairs. The status event is a private `StatusValue<'a, D>` struct and `details` is `Option<&D>`, so a handler can pass a `json!` it already has or a struct. `try_publish_failed_status` builds its details from a small `FailedDetails<'a>` struct. Frame tests check a typed value, a borrowed header list and the same field names as before.
+
+**Detail**: this goes one step further than I65, which only made the frame borrow its fields. The saving is reasoned, not measured: per publish one topic `String`, one key `String`, up to six header keys and values, and the `Map` of a status event with its field clones. The key order of the status event changes, which JSON readers do not care about, and `sequence` is still sent as `null`. The old test `publish_leaves_out_empty_key_and_headers` is now `publish_frame_leaves_out_a_missing_key_and_empty_headers`, and there are three more frame tests and one for a poisoned lock.
+
+**Why**: serde writes a borrowed struct once into the output text, where a `Map` has to be built and then written.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
+## I68.1. Lend the payload to the next stage instead of copying it
+
+**Only in jobs-api-gateway-rust.**
+
+**Before**: `with_azure_write` in `crates/subscriber/src/event.rs` cloned the whole payload `Value` to set `azureWrite` on it, and the write handler moved that copy into the publish request. A clone copies every key and every text, so a chunk of 100 mails costs at least 1,000 `String`s (five keys and five texts per mail). I22 explains why the payload cannot be edited in place: the failure path publishes `event.payload` again, and a stale `azureWrite` would travel with every retry.
+
+**After**: `with_azure_write` returns a `WithAzureWrite<'_>`, a view that borrows the fields of the payload and implements `Serialize`. It writes every field as it came, leaves out an old `azureWrite`, and writes the new range last when there is one. The payload is not touched, so the I22 problem cannot happen, and a field this subscriber does not know is still passed on, which a typed event would drop. The handler publishes the view with `value: &next_event`. Five tests: the range is added, a stale range is removed, a new range replaces an old one, an unknown field is kept, and a payload that is not an object is rejected.
+
+**Detail**: `azureWrite` is now written after the other fields instead of at its sorted place. The saving is reasoned, not measured. The recordlog project edits its typed event in place instead (I68), because that event is a separate value, so editing it leaves the payload alone.
+
+**Why**: a value that is only written once can be written from a borrow, so no copy has to exist.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
+## I69. Borrow the failure context and lend the event to the failure path
+
+**Before**: `FailureContext` in `crates/subscriber/src/failure.rs` owned its two topics, the correlation id, the failure reason, the offset and the payload as `String`s and a `Value` (I19 had moved the payload in). `StageFailure` in `handlers/mod.rs` owned the whole event, and each handler built it with clones of the stage topic and the dead letter topic from `env()`, and the failure path read `env()` again for the status topic. `raw_correlation_id` returned a `String`, and the success path made another with `to_string()`. The failure reason was cut with `chars().take(500).collect::<String>()` and the dead letter headers were a `HashMap` of `String`s.
+
+**After**: `FailureContext<'a>` holds only borrows (`&'a str`, `&'a Value`, `&'a Transport`), and `StageFailure<'a>` lends the event, the reason and the three topics, and carries the status topic. The handlers keep their `process` function with `Result<(), String>`, and the correlation id is lent from the payload (`Option<&'a str>`) and replaced by the validated one. The log lines are the same as before, with the retry and dead letter lines still written before the publish. Five tests in `handlers/mod.rs` check the order status, retry or dead letter and ACK, that a failed publish sends no ACK, that a missing id does nothing, and that the raw correlation id is read only when it is text. `tests/publish_flow.rs` still checks the retry and dead letter headers.
+
+**Detail**: jobs already had one failure path for both handlers (`handle_stage_failure`), so only the owned data is new here. Reasoned, not measured: the topic, id, reason and offset `String`s of every failed event and the six header keys.
+
+**Why**: a context that is only read does not need to own its data, and a failed event is still needed whole when the publish fails.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S10.
+
+## I70. Name the stage and status with `as_str`, not with a serde round trip
+
+**Before**: `as_text` in `handlers/status.rs` turned a `PipelineStage` or `PipelineStatus` into its database name with `serde_json::to_value`, then matched `Value::String`, and returned a `Result<String, String>` that every caller had to handle, for a value that is one of a fixed list.
+
+**After**: `PipelineStage::as_str` and `PipelineStatus::as_str` are `const fn` matches in `status.rs`, returning `&'static str`. A test checks every variant against the name serde writes, so the two cannot drift apart. `apply_status` takes the names as `&str`, as before. The old test `stage_and_status_become_database_text` is replaced by `text_names_match_the_serialized_names`.
+
+**Detail**: the error case is gone, because a match over an enum cannot fail. Reasoned, not measured: two `String`s and two `Value`s per status event.
+
+**Why**: a fixed list of names is a `match`, and the compiler then checks that every variant has a name.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I71. Cut a text with a borrowed slice, not with `chars().take(n).collect()`
+
+**Before**: the failure reason (500 characters) and the failed status error (500 characters) were cut with `text.chars().take(500).collect::<String>()`, which builds a new `String` even when the text is short.
+
+**After**: `truncate_chars(text, max) -> &str` in the new `crates/subscriber/src/text.rs` returns a slice of the same text. It uses `char_indices().nth(max)` to find the byte position of the cut, so it never splits a character and it returns the whole text when it is short enough. The dead letter header and the FAILED status borrow the slice. Four unit tests cover short text, exact length, long text and multi-byte letters, and the existing publish-flow test still cuts 600 `é` to 500 characters in the header.
+
+**Detail**: two call sites. `clean_text` (I65.1) is a different job, it removes characters and keeps its `Cow`. Reasoned, not measured: one `String` per cut.
+
+**Why**: a cut of a text is a view of the same memory, so it needs no copy.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I72. Pass the topics to the handlers instead of reading the env for every event
+
+**Before**: `report` in `handlers/mod.rs` read `&env().jobs_status_topic` for every status publish, and the write and read handlers read two more topic names from `env()` for every failed event and cloned them (I69).
+
+**After**: `main.rs` already built `Topics::from_env()` once for the routing, and now passes `&topics` to `handle_write_model_event` and `handle_read_model_event`. `report` takes `&Topics`, and `StageFailure` takes the topic names as borrows from it. The status handler needs no topic. No handler module reads `env()` any more.
+
+**Detail**: the rest of I72 was already true in jobs, and the other project took it from here: `GatewayConfig::from_env()`, `Backoff`, `Topics::route`, and gateway log lines that name only the frame type (rule 4). The handlers can now run in a test without any env variable.
+
+**Why**: values read once at the start are plain arguments, and the code that uses them can be tested without global state.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S14.
+
+## I73. Test the subscriber against a fake gateway
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: jobs already has it. `crates/subscriber/src/lib.rs` exposes the modules, and `tests/gateway_ws.rs` starts a fake gateway on a local port (with `axum`'s `ws` feature in the dev-dependencies, where the other project uses `tokio-tungstenite` on the server side to keep `Cargo.lock` unchanged) and `tests/publish_flow.rs` uses a stub gateway. The subscriber tests went from 71 to 88 in this pass (counted by reading), because of the new frame, text, status, view and failure-path tests.
+
+**Revisit when**: never, it is already true here.
+
+## I74. Run one bcrypt check for an unknown user too
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `verify_password` in `src/security.rs` already checks a dummy hash when the user does not exist (D42, I62), and both logins answer `INVALID_CREDENTIALS` for an unknown user and a wrong password. The other project still answers `USER_NOT_FOUND` for an unknown user, which is a contract question and is left open there.
+
+**Revisit when**: the dummy hash is changed. It must stay a valid bcrypt hash of the same cost as real ones.
+
+## I75. Leave Debug and Clone off the two login types
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: neither `LoginRequest` nor `LoginForm` derives `Debug` or `Clone` (checked in `src/features/v1/auth/model.rs` and `src/schemas/auth.rs`).
+
+**Revisit when**: a new type holds a password.
+
+## I76. Convert numbers without `as` where a value can be out of range
+
+**Before**: `health/service.rs` used `elapsed().as_millis() as u64` for the uptime and the database latency. `as` wraps silently, so a duration beyond `u64` milliseconds would turn into a small number. `sign_token` already used `unsigned_abs`, and `health_parts.rs` had one digit cast without a reason.
+
+**After**: `millis(Duration) -> u64` caps at `u64::MAX` with `u64::try_from(..).unwrap_or(u64::MAX)`, and both call sites use it, with two tests (whole milliseconds, and `Duration::MAX` is capped). The digit cast in `health_parts.rs` (`rest % 10` as `u8`) stays, with a comment that it is always below 10.
+
+**Why**: a conversion that can lose data should say what happens when it does.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S20.
+
+## I77. Log the panic text from the payload, without copying it
+
+**Before**: `handle_panic` in `errors/panic.rs` turned the panic payload into an owned `String` (`to_string()` and `clone()`) before logging it.
+
+**After**: it borrows the text: `downcast_ref::<&str>().copied()`, then `downcast_ref::<String>().map(String::as_str)`, then a fixed fallback. The text is logged and never sent to the client, as before.
+
+**Detail**: a panic is rare, so this saves almost nothing at run time. It is a shorter function, not a faster one.
+
+**Why**: a text that is only read for a log line is lent, not copied.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: see S1.
+
+## I78. Report a bad env variable by name, never by value, and test the schema
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `crates/jobs-env/src/env.rs` already has `from_pairs` and `describe_envy_error`, and `tests/env.rs` checks that neither a secret nor an unparsable value is echoed. The other project took the design from here.
+
+**Revisit when**: a variable is added with a new kind of rule.
+
+## I79. Test the two helpers of the server gate
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `src/middleware/server_gate.rs` already has the four unit tests for `has_open_extension` and `has_auth_cookie`.
+
+**Revisit when**: never, it is already true here.
+
+## I80. Return nothing from `post_to_gateway_at`
+
+**Skipped in jobs-api-gateway-rust.**
+
+**Why it does not apply**: `tests/gateway.rs` (`accepted_reply_is_parsed`) reads the fields of the parsed reply, so the return value is used, and the change saves nothing at run time. The reply is still checked for `success` and status code 202.
+
+**Revisit when**: that test no longer needs the reply fields.
+
+## I81. Give the Azure pool numbers a name
+
+**Before**: `crates/jobs-azure/src/lib.rs` had `max_size(5)`, `Duration::from_secs(120)` and `Duration::from_secs(90)` in the pool builder, and the reason for 90 seconds (an Azure SQL serverless database waking up) was not written next to it.
+
+**After**: `MAX_CONNECTIONS`, `IDLE_TIMEOUT` and `CONNECTION_TIMEOUT` are constants with a comment each. The values are the same.
+
+**Why**: a number with a meaning should have a name where it is used.
+
+**Check**: `cargo verify` passes.
+
+**Rule**: none.
+
 ## Summary of the xtask pass
 
 - Dependencies: 358 packages down to 73 (I7). In jobs-api-gateway-rust, `xtask` is at 75 after I7 and I15.1, and `subscriber` is at 280 after I16.
 - `cargo verify` on a warm cache: about 65s down to about 1s (I4).
-- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34), one page-sized copy per page view (I35), the fixed page texts in the component props (I36), the icon class (I38), the regrowing buffer in `format_number` (I40), a second copy of every test response body (I42, tests only, reasoned and not measured), a heap Vec for three fixed headers in the authorization, CORS and gate tests (I44, I45, I46, tests only, not measured), the OpenAPI document rebuilt on every request (I37, a trade of memory for speed), a page rendered per view for the home, about and login pages (I59), the Scalar page cloned per request (I60), about seven allocations per signed or verified token (I63), the temporary digit and dash Strings in the health pages (I61), a Map and up to four field clones per socket frame (I65), a copy of every clean mail text (I65.1), and 500 text copies per event of 100 mails (I65.2).
+- Allocations removed: per-argument Strings (I1), two per output line (I2, I3), one per output line for colour stripping (I5), three at subscriber boot (I17), a full copy of every event frame (I18), a full payload copy per failed event (I19), a temporary copy of every parsed payload (I20, I21), three per token signed (I27), the username copy in two lookups and the refresh token copy in one (I29, I29.1), a Vec per cleaned mail text (I30.1), two per published chunk (I31), one message per success response (I32), two texts per app health request (I33), two texts per error response (I34), one page-sized copy per page view (I35), the fixed page texts in the component props (I36), the icon class (I38), the regrowing buffer in `format_number` (I40), a second copy of every test response body (I42, tests only, reasoned and not measured), a heap Vec for three fixed headers in the authorization, CORS and gate tests (I44, I45, I46, tests only, not measured), the OpenAPI document rebuilt on every request (I37, a trade of memory for speed), a page rendered per view for the home, about and login pages (I59), the Scalar page cloned per request (I60), about seven allocations per signed or verified token (I63), the temporary digit and dash Strings in the health pages (I61), a Map and up to four field clones per socket frame (I65), a copy of every clean mail text (I65.1), and 500 text copies per event of 100 mails (I66).
 - Processes: the extra `sh` process is gone (I8).
 - Secrets: the env type no longer prints or copies its secrets (I24), and neither do the client headers (I26) or the api user (I28).
 - Duplicate code: the client id and secret check lives in one function used by both the extractor and the gate (I39). In the tests, the Bearer header line is written once in the extractor tests (I48), and the test client id comes from one constant (I49).
-- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23). The subscriber image names its own TLS provider (`ring`), so it no longer crashes in a loop at start (I50). The subscriber lives in `crates/` next to the other crates (I52). The fixed pages, the Scalar page and the JWT keys are built once instead of on every request (I59, I60, I63). Browsers keep the static files and the CORS preflight answer for an hour (I56, I57). The release profile uses one codegen unit, fat LTO and stripped symbols (I55). Both Docker builds reuse their dependency cache, build with `--locked` and run as a normal user (I65.3).
+- Running the app: `cargo start` and `cargo preview` build in release mode before they run, so they never stop for a missing build and never run an old one (I23). The subscriber image names its own TLS provider (`ring`), so it no longer crashes in a loop at start (I50). The subscriber lives in `crates/` next to the other crates (I52). The fixed pages, the Scalar page and the JWT keys are built once instead of on every request (I59, I60, I63). Browsers keep the static files and the CORS preflight answer for an hour (I56, I57). The release profile uses one codegen unit, fat LTO and stripped symbols (I55). Both Docker builds reuse their dependency cache, build with `--locked` and run as a normal user (I67).
 - Skipped on purpose: `release_binary` and `build.target-dir`, because nothing in the repo sets it. Also skipped: trimming the tokio features of the root package (I41), because the feature union rule means it is expected to save nothing here, as in the other project. Also skipped: a second logging crate (I51) and chunked publishing (I53), because jobs already has both. Also skipped: moving `xtask` into `crates/`, because a move silently breaks the docker commands (I52). Also skipped from the 2026-11-17 pass: I54, I58 and I62, because jobs already has them. Also considered and skipped, because nothing here can measure the gain or the change needs a `Cargo.lock` edit: HTTP/2 in `reqwest`, a faster allocator such as `mimalloc`, `MALLOC_ARENA_MAX`, a current-thread tokio runtime, a limit on tasks per event, a workspace `[lints]` table (the `unsafe` env setup in `tests/common/mod.rs` blocks `unsafe_code = "forbid"`), borrowing the Gmail reply JSON, and `Arc<str>` for the gateway token.
+
+## Summary of the 2026-11-19 pass
+
+- Nothing in this pass was compiled where it was written (no network, no registry). Every changed file was formatted with `rustfmt --edition 2024` and read line by line, so `cargo verify` and a Docker build by hand are the first real check. `Cargo.lock` does not change, because no dependency was added or removed.
+- Allocations removed, all reasoned and none measured: the topic, key, header and `Map` copies of every publish (I68), the whole payload copy for the read-model publish, at least 1,000 `String`s for a chunk of 100 mails (I68.1), the owned failure context and its topic, id and offset copies (I69), two `String`s and two `Value`s per status event for the stage and status names (I70), one `String` per cut text (I71), the topic clones from `env()` per event (I72) and the owned panic text (I77).
+- Tests: the subscriber crate went from 71 to 88 tests, counted by reading. The new ones cover the frames, `truncate_chars`, the stage and status names, the status event struct, the payload view and the failure path of the handlers.
+- Applied from the other project: I66 to I72, I76, I77 and I81. Jobs-only: I68.1. Already here: I73, I74, I75, I78 and I79. Skipped: I80, because a test reads the reply fields.
+- Renumbered: I65.2 is now I66, I65.3 is now I67 and S17.1 is now S18, because the other project got the same changes. Older decisions keep the old numbers, because they record what was true then.
+- Skipped on purpose: rate limiting for the login (I74), and moving the `reqwest` client `expect` out of its `LazyLock`, because a bug at start-up is a panic by S7.
 
 ## Applied in
 
 - recordlog-api: I1 to I15.
-- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change. I54 to I65 (2026-11-17): I55 to I57, I59 to I61, I63 to I65 applied, I54, I58 and I62 skipped. I65.1 to I65.3 exist only in jobs. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. Both Docker images must be built by hand after I65.3.
+- jobs-api-gateway-rust: I1 to I21, I23 and I24 (2026-11-13 and 2026-11-14), I22 skipped. I26 to I29, I31 to I34 and the jobs-only I29.1 and I30.1 (2026-11-15), I25 and I30 skipped. I28 and I31 are reduced forms, and I32 uses `Cow` instead of `&'static str`. I35 to I40, I42, I44 to I46, I48 and I49 (2026-11-15), I41, I43 and I47 skipped. I44 is applied to `with_authorization` only. I13 and I14 were applied first and then replaced by I23 (D62). I7 is the `jobs-env` crate, and I15.1 and I15.2 exist only there. In I16 the logger and the Azure pools are separate crates. I50 was written first as the jobs-only I16.1 and renumbered to match the other project. I50 and I52 (2026-11-16), I51 and I53 skipped, and the jobs-only I51.1. In I50 the subscriber image (`Dockerfile.subscriber`) was built and run by hand (2026-11-15). The API image (`Dockerfile`) was not built after the `COPY crates ./crates` change. I54 to I65 (2026-11-17): I55 to I57, I59 to I61, I63 to I65 applied, I54, I58 and I62 skipped. I65.1 exists only in jobs, and I65.2 and I65.3 were renumbered to I66 and I67 on 2026-11-19, when the other project got the same changes. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. I66 to I81 (2026-11-19): I66 to I72, I76, I77 and I81 applied, with the jobs-only I68.1, I73 to I75, I78 and I79 skipped because jobs already has them, and I80 skipped. Nothing of the 2026-11-19 pass was compiled either. Both Docker images must be built by hand after I67.
 
 ## Sources
 
@@ -965,5 +1144,6 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 - [The Rust Performance Book, Build Configuration](https://nnethercote.github.io/perf-book/build-configuration.html) and [Cargo Book, Profiles](https://doc.rust-lang.org/cargo/reference/profiles.html): I55.
 - [MDN, Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control): I56. `immutable` is for urls that change with their content.
 - [Cargo Book, Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html): I64. `[workspace.dependencies]`.
-- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): I65.2. `&'a str` fields borrow from the input, and `#[serde(borrow)]` asks for the same on other types.
-- [Docker, Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): I65.3. Cache mounts for package managers.
+- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): I66. `&'a str` fields borrow from the input, and `#[serde(borrow)]` asks for the same on other types.
+- [Docker, Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): I67. Cache mounts for package managers.
+- [Rust std, `TryFrom`](https://doc.rust-lang.org/std/convert/trait.TryFrom.html): I76. A conversion that can fail returns a `Result`.

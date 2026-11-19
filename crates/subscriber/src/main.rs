@@ -18,8 +18,8 @@ const LOG_TARGET: &str = "JobsSub";
 // Sends an event to the handler of its topic, an unknown topic is ignored and not acknowledged
 async fn on_event(topics: Arc<Topics>, event: GatewayEvent) {
     match topics.route(&event.topic) {
-        Some(Route::Write) => handle_write_model_event(event).await,
-        Some(Route::Read) => handle_read_model_event(event).await,
+        Some(Route::Write) => handle_write_model_event(&topics, event).await,
+        Some(Route::Read) => handle_read_model_event(&topics, event).await,
         Some(Route::Status) => handle_status_event(event).await,
         None => tracing::warn!(
             target: LOG_TARGET,

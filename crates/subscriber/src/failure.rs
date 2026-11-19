@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use serde_json::Value;
 
 use crate::{
@@ -7,6 +5,7 @@ use crate::{
         HEADER_CORRELATION_ID, HEADER_FAILURE_REASON, HEADER_ORIGINAL_OFFSET,
         HEADER_ORIGINAL_PARTITION, HEADER_ORIGINAL_TOPIC, RETRY_COUNT_HEADER, should_dlq,
     },
+    text::truncate_chars,
     transport::{PublishRequest, Transport},
 };
 
@@ -23,44 +22,43 @@ pub enum FailureAction {
     DeadLetter,
 }
 
-// Everything needed to retry a failed message or send it to the dead letter topic
+// Everything needed to retry a failed message or send it to the dead letter topic, every field is borrowed
 pub struct FailureContext<'a> {
     // Transport that publishes
     pub transport: &'a Transport,
 
     // Topic the message came from, retries go back here
-    pub stage_topic: String,
+    pub stage_topic: &'a str,
 
     // Dead letter topic of the stage
-    pub dlq_topic: String,
+    pub dlq_topic: &'a str,
 
     // The original payload, republished unchanged
-    pub payload: Value,
+    pub payload: &'a Value,
 
     // Correlation id, used as the message key
-    pub correlation_id: String,
+    pub correlation_id: &'a str,
 
     // Retry count of the delivery that failed
     pub current_retry_count: u32,
 
     // Why the delivery failed, the caller keeps mail content and SQL out of it
-    pub failure_reason: String,
+    pub failure_reason: &'a str,
 
     // Partition the message came from
     pub original_partition: Option<i64>,
 
     // Offset the message came from
-    pub original_offset: Option<String>,
+    pub original_offset: Option<&'a str>,
 }
 
 // Retries the message while it has retries left, otherwise sends it to the dead letter topic (SPEC section 8.3)
 pub async fn publish_retry_or_dlq(ctx: FailureContext<'_>) -> Result<FailureAction, String> {
-    let reason: String = ctx.failure_reason.chars().take(MAX_REASON_LENGTH).collect();
+    let reason = truncate_chars(ctx.failure_reason, MAX_REASON_LENGTH);
 
     if !should_dlq(ctx.current_retry_count) {
         let next = ctx.current_retry_count + 1;
-
-        let headers = HashMap::from([(RETRY_COUNT_HEADER.to_string(), next.to_string())]);
+        let next_text = next.to_string();
 
         tracing::warn!(
             target: "JobsSub",
@@ -74,32 +72,31 @@ pub async fn publish_retry_or_dlq(ctx: FailureContext<'_>) -> Result<FailureActi
                 topic: ctx.stage_topic,
                 key: Some(ctx.correlation_id),
                 value: ctx.payload,
-                headers,
+                headers: &[(RETRY_COUNT_HEADER, next_text.as_str())],
             })
             .await?;
 
         return Ok(FailureAction::Retry);
     }
 
-    let mut headers = HashMap::from([
-        (
-            RETRY_COUNT_HEADER.to_string(),
-            ctx.current_retry_count.to_string(),
-        ),
-        (HEADER_ORIGINAL_TOPIC.to_string(), ctx.stage_topic.clone()),
-        (
-            HEADER_CORRELATION_ID.to_string(),
-            ctx.correlation_id.clone(),
-        ),
-        (HEADER_FAILURE_REASON.to_string(), reason),
-    ]);
+    let retry_text = ctx.current_retry_count.to_string();
+    let partition_text = ctx
+        .original_partition
+        .map(|partition| partition.to_string());
 
-    if let Some(partition) = ctx.original_partition {
-        headers.insert(HEADER_ORIGINAL_PARTITION.to_string(), partition.to_string());
+    let mut headers = vec![
+        (RETRY_COUNT_HEADER, retry_text.as_str()),
+        (HEADER_ORIGINAL_TOPIC, ctx.stage_topic),
+        (HEADER_CORRELATION_ID, ctx.correlation_id),
+        (HEADER_FAILURE_REASON, reason),
+    ];
+
+    if let Some(partition) = partition_text.as_deref() {
+        headers.push((HEADER_ORIGINAL_PARTITION, partition));
     }
 
     if let Some(offset) = ctx.original_offset.filter(|offset| !offset.is_empty()) {
-        headers.insert(HEADER_ORIGINAL_OFFSET.to_string(), offset);
+        headers.push((HEADER_ORIGINAL_OFFSET, offset));
     }
 
     tracing::error!(
@@ -115,7 +112,7 @@ pub async fn publish_retry_or_dlq(ctx: FailureContext<'_>) -> Result<FailureActi
             topic: ctx.dlq_topic,
             key: Some(ctx.correlation_id),
             value: ctx.payload,
-            headers,
+            headers: &headers,
         })
         .await?;
 

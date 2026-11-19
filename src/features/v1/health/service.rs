@@ -18,12 +18,17 @@ pub fn mark_started() {
     LazyLock::force(&STARTED_AT);
 }
 
+// Whole milliseconds of a duration, capped at u64::MAX instead of wrapping around
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 // Builds the application health data from process state
 pub fn get_app_health() -> AppHealthData {
     AppHealthData {
         status: "UP",
         version: env!("CARGO_PKG_VERSION"),
-        uptime_ms: STARTED_AT.elapsed().as_millis() as u64,
+        uptime_ms: millis(STARTED_AT.elapsed()),
         timestamp_utc: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
     }
 }
@@ -50,7 +55,7 @@ pub async fn get_db_health() -> DbHealthData {
         DbHealthData {
             status: DbStatus::Up,
             database: DbConnection::Connected,
-            latency_ms: Some(start.elapsed().as_millis() as u64),
+            latency_ms: Some(millis(start.elapsed())),
         }
     } else {
         DbHealthData {
@@ -58,5 +63,24 @@ pub async fn get_db_health() -> DbHealthData {
             database: DbConnection::Disconnected,
             latency_ms: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A short duration keeps its whole milliseconds
+    #[test]
+    fn millis_keeps_whole_milliseconds() {
+        assert_eq!(millis(Duration::ZERO), 0);
+        assert_eq!(millis(Duration::from_micros(1_999)), 1);
+        assert_eq!(millis(Duration::from_secs(5)), 5_000);
+    }
+
+    // A duration too long for u64 milliseconds is capped, not wrapped
+    #[test]
+    fn millis_caps_instead_of_wrapping() {
+        assert_eq!(millis(Duration::MAX), u64::MAX);
     }
 }

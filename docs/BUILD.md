@@ -132,7 +132,7 @@ Vercel deployment (D1): `vercel.json` already sets `framework: rust` (`FACT`). W
 
 ## 6. Docker (subscriber, D1, D27)
 
-- Both Dockerfiles build the Rust binary with `cargo build --release --locked` and run it as an unprivileged user (uid 10001) (`FACT`: `docker/Dockerfile`, `docker/Dockerfile.subscriber`, I65.3).
+- Both Dockerfiles build the Rust binary with `cargo build --release --locked` and run it as an unprivileged user (uid 10001) (`FACT`: `docker/Dockerfile`, `docker/Dockerfile.subscriber`, I67).
 - The build step uses BuildKit cache mounts for the cargo registry and the `target` folder, so a code change rebuilds only the changed crates. BuildKit is the default builder since Docker 23.0. On an older Docker, set `DOCKER_BUILDKIT=1` (`UNKNOWN`: the Docker version on your server).
 - Images are built on the `aarch64` host without a platform override, so they are `linux/arm64` (`ASSUMPTION`, D27).
 - The compose file uses `env_file: ../.env.production`, `network_mode: bridge` and `host.docker.internal`, so the container reaches services on its Docker host (`FACT`).

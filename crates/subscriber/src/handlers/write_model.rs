@@ -1,4 +1,3 @@
-use jobs_env::env;
 use serde_json::json;
 
 use super::{LOG_TARGET, StageFailure, handle_stage_failure, raw_correlation_id, report};
@@ -8,6 +7,7 @@ use crate::{
     gateway::GatewayEvent,
     retry::get_retry_count,
     status::{PipelineStage, PipelineStatus},
+    topics::Topics,
     transport::PublishRequest,
 };
 
@@ -16,51 +16,55 @@ use crate::{
 // Success: RECEIVED, AZURE_WRITE_STARTED, Azure procedure, AZURE_WRITE_SUCCEEDED,
 // publish to the read-model topic, then ACK.
 // Failure: FAILED status (best effort), retry or dead letter, ACK only after that publish worked.
-pub async fn handle_write_model_event(event: GatewayEvent) {
+pub async fn handle_write_model_event(topics: &Topics, event: GatewayEvent) {
     let retry_count = get_retry_count(&event.meta.headers);
 
     // Known before validation so a bad event can still be retried or dead lettered
     let mut correlation_id = raw_correlation_id(&event.payload);
 
-    let Err(reason) = process(&event, retry_count, &mut correlation_id).await else {
+    let Err(reason) = process(topics, &event, retry_count, &mut correlation_id).await else {
         return;
     };
 
     handle_stage_failure(StageFailure {
         stage: "write-model",
-        event,
+        event: &event,
         correlation_id,
-        reason,
+        reason: &reason,
         message: "Write-model processing failed",
-        stage_topic: env().jobs_write_topic.clone(),
-        dlq_topic: env().jobs_write_dlq_topic.clone(),
+        stage_topic: &topics.write,
+        dlq_topic: &topics.write_dlq,
+        status_topic: &topics.status,
         retry_count,
     })
     .await;
 }
 
 // Runs the success path, any error returned here goes to the failure path
-async fn process(
-    event: &GatewayEvent,
+// The correlation id lent from the payload is updated once the event is valid
+async fn process<'a>(
+    topics: &Topics,
+    event: &'a GatewayEvent,
     retry_count: u32,
-    correlation_id: &mut Option<String>,
+    correlation_id: &mut Option<&'a str>,
 ) -> Result<(), String> {
     let transport = &event.transport;
 
     // 1. Validate
     let parsed = JobsEvent::parse(&event.payload)?;
 
-    *correlation_id = Some(parsed.correlation_id.to_string());
+    *correlation_id = Some(parsed.correlation_id);
 
     let id = parsed.correlation_id;
 
     // 2. RECEIVED
     report(
         transport,
+        topics,
         id,
         PipelineStage::Received,
         PipelineStatus::Succeeded,
-        json!({
+        &json!({
             "message": "Valid write-model event accepted by subscriber",
             "sourceClientId": parsed.source_client_id,
             "recordCount": parsed.records.len(),
@@ -72,10 +76,11 @@ async fn process(
     // 3. AZURE_WRITE_STARTED
     report(
         transport,
+        topics,
         id,
         PipelineStage::AzureWriteStarted,
         PipelineStatus::Started,
-        json!({
+        &json!({
             "message": "Azure write-model starting",
             "procedure": parsed.job.write_model,
             "recordCount": parsed.records.len(),
@@ -89,10 +94,11 @@ async fn process(
     // 5. AZURE_WRITE_SUCCEEDED, a replay is a success
     report(
         transport,
+        topics,
         id,
         PipelineStage::AzureWriteSucceeded,
         PipelineStatus::Succeeded,
-        json!({
+        &json!({
             "message": if notes.replayed {
                 "Azure write already completed (replay)"
             } else {
@@ -105,14 +111,15 @@ async fn process(
     .await?;
 
     // 6. Next stage, the same event plus the Azure id range goes to the read-model topic
+    // The payload is lent and written straight into the frame, nothing is copied and it stays as it came
     let next_event = with_azure_write(&event.payload, notes.azure_write())?;
 
     transport
         .publish(PublishRequest {
-            topic: env().jobs_read_topic.clone(),
-            key: Some(id.to_string()),
-            value: next_event,
-            headers: Default::default(),
+            topic: &topics.read,
+            key: Some(id),
+            value: &next_event,
+            headers: &[],
         })
         .await?;
 

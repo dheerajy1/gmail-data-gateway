@@ -6,5 +6,6 @@ pub mod handlers;
 pub mod postgres;
 pub mod retry;
 pub mod status;
+pub mod text;
 pub mod topics;
 pub mod transport;

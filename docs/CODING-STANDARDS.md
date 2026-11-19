@@ -470,9 +470,7 @@ chrono = { workspace = true }
 
 **Found in**: the root `Cargo.toml` and the manifests under `crates/` and `xtask/` (I64).
 
-## S17.1. Read a value that is used once with borrowed fields, not with owned ones
-
-**Only in jobs-api-gateway-rust.**
+## S18. Read a value that is used once with borrowed fields, not with owned ones
 
 **Rule**: when a struct is read from input that stays alive while the struct is used, give its text fields the type `&'a str`. serde borrows them from the input, and a `&'a Value` input works too. Keep an owned field only where the data has no borrowed form, such as an owned `Value`.
 
@@ -505,7 +503,104 @@ struct JobsEvent<'a> {
 }
 ```
 
-**Found in**: `JobsEvent`, `JobModels` and `JobRecord` in `crates/subscriber/src/event.rs` and `StatusEvent` in `crates/subscriber/src/status.rs` (I65.2).
+**Found in**: `JobsEvent`, `JobModels` and `JobRecord` in `crates/subscriber/src/event.rs` and `StatusEvent` in `crates/subscriber/src/status.rs` (I66).
+
+## S19. A login does the same work for a missing user as for a wrong password
+
+**Rule**: when a login looks the user up and then checks a slow hash, run the hash check for a missing user too, against a fixed dummy hash, and return false for it. Give the dummy hash the same cost as the real ones.
+
+**Why**: bcrypt is slow on purpose. A login that returns before the check for an unknown user answers much faster than one for a known user, so the response time tells an attacker which user names exist, even when both answers have the same text. The dummy hash must be a valid hash with the same cost, or the check fails fast with an error.
+
+**Bad**
+
+```rust
+let Some(hash) = find_hash(&name).await? else {
+    return Err(unauthorized());
+};
+
+let is_valid = verify_password(password, &hash).await?;
+```
+
+**Good**
+
+```rust
+// None is checked against a dummy hash inside, and never matches
+let hash = find_hash(&name).await?;
+
+let is_valid = verify_password(password, hash.as_deref()).await?;
+```
+
+**Found in**: `verify_password` in `src/security.rs`, called by the token login in `src/features/v1/auth/service.rs` and by the login page in `src/pages/login.rs` (D42, I62, I74).
+
+## S20. Convert numbers with a method that says what happens out of range
+
+**Rule**: do not use `as` for a conversion that can lose data (a wider to a narrower type, signed to unsigned, a float to an integer). Use `try_from`, `unsigned_abs` or a small helper, and decide in the code what happens when the value does not fit. `as` is fine when the range is proven, with a comment that says why.
+
+**Why**: `as` never fails. A negative number becomes a huge one and a large one is cut, with no error and no warning. `u64::try_from(x).unwrap_or(u64::MAX)` says in the code what the cap is.
+
+**Bad**
+
+```rust
+let uptime_ms = started.elapsed().as_millis() as u64;
+```
+
+**Good**
+
+```rust
+// Whole milliseconds of a duration, capped at u64::MAX instead of wrapping around
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+```
+
+**Found in**: `sign_token` in `src/features/v1/auth/jwt.rs` (`unsigned_abs`) and `millis` in `src/features/v1/health/service.rs` (I76). The digit cast in `src/components/health_parts.rs` stays, with its reason in a comment.
+
+## S21. Test network code against a fake peer inside the test
+
+**Rule**: code that talks to a socket gets a test that starts the other side itself, on `127.0.0.1:0` (the system picks a free port), and checks what it received and how the code reacts to every answer, including an error and a closed connection. Wait for a condition with a loop and a time limit, never with one long sleep. Use a library the project already depends on for the fake, so `Cargo.lock` does not change.
+
+**Why**: the logic that decides what is retried, acknowledged or dropped sits next to the socket, and a mock of the socket hides the bugs that matter (ordering, reconnects, a missing answer). A fake on a local port runs in milliseconds and needs no real service.
+
+**Bad**
+
+```rust
+// Only the helper that builds the url is tested, `run` is never called
+#[test]
+fn builds_url() { /* ... */ }
+```
+
+**Good**
+
+```rust
+let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+let address = listener.local_addr().unwrap();
+
+// The fake gateway accepts the connection, records the frames and answers each publish
+// The test then points the config at `address`
+```
+
+**Found in**: `crates/subscriber/tests/gateway_ws.rs` (an `axum` websocket server), `crates/subscriber/tests/publish_flow.rs` and the fake gateways in `tests/gateway.rs`, `tests/extract_publish.rs` and `tests/extract_read.rs` (I73).
+
+## S22. A start-up error names the variable, never its value
+
+**Rule**: when the env fails to load, print the name of the variable and what is wrong (missing, invalid, not one of the allowed words). Never print the value that was read. Build the schema from name and value pairs, so a test can pass a fake env instead of changing the real one.
+
+**Why**: the start-up error is the one message that is always read, in logs, in CI output and in screenshots. A parse error that quotes the value prints a secret that was put in the wrong variable.
+
+**Bad**
+
+```rust
+envy::from_env::<EnvSchema>().map_err(|error| error.to_string())
+```
+
+**Good**
+
+```rust
+envy::from_iter::<_, EnvSchema>(pairs)
+    .map_err(|error| describe_envy_error(&error.to_string()))
+```
+
+**Found in**: `EnvSchema::from_pairs` and `describe_envy_error` in `crates/jobs-env/src/env.rs`, with tests in `tests/env.rs` (I78).
 
 ## Sources
 
@@ -513,4 +608,5 @@ struct JobsEvent<'a> {
 - [The Rust Performance Book, Heap Allocations](https://nnethercote.github.io/perf-book/heap-allocations.html): heap allocations are moderately expensive; profile before removing clones.
 - [`subtle` crate](https://docs.rs/subtle): S15. Constant-time equality for secrets.
 - [Cargo Book, Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html): S17. `[workspace.dependencies]` and `workspace = true`.
-- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): S17.1. Borrowing data in a derived impl.
+- [serde, Deserializer lifetimes](https://serde.rs/lifetimes.html): S18. Borrowing data in a derived impl.
+- [Rust std, `TryFrom`](https://doc.rust-lang.org/std/convert/trait.TryFrom.html): S20. A conversion that can fail returns a `Result`.

@@ -1,9 +1,11 @@
+use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     event::{describe_shape, is_uuid_v7},
+    text::truncate_chars,
     transport::{PublishRequest, Transport},
 };
 
@@ -36,6 +38,21 @@ pub enum PipelineStage {
     Failed,
 }
 
+impl PipelineStage {
+    // The name sent in events and stored in the database, such as AZURE_WRITE_STARTED
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Received => "RECEIVED",
+            Self::AzureWriteStarted => "AZURE_WRITE_STARTED",
+            Self::AzureWriteSucceeded => "AZURE_WRITE_SUCCEEDED",
+            Self::ReadModelStarted => "READ_MODEL_STARTED",
+            Self::ReadModelSucceeded => "READ_MODEL_SUCCEEDED",
+            Self::Completed => "COMPLETED",
+            Self::Failed => "FAILED",
+        }
+    }
+}
+
 // Outcome a status event reports (SPEC section 6)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -48,6 +65,17 @@ pub enum PipelineStatus {
 
     // The stage failed
     Failed,
+}
+
+impl PipelineStatus {
+    // The name sent in events and stored in the database, such as SUCCEEDED
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "STARTED",
+            Self::Succeeded => "SUCCEEDED",
+            Self::Failed => "FAILED",
+        }
+    }
 }
 
 // A status event as consumed from the status topic (SPEC section 6)
@@ -109,38 +137,73 @@ impl<'a> StatusEvent<'a> {
     }
 }
 
+// The status event as it goes to the status topic, every text is borrowed
+// Serializing it writes straight into the frame, no json tree is built
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusValue<'a, D: ?Sized> {
+    // UUIDv7 of this status event, the idempotency key
+    event_id: &'a str,
+
+    // UUIDv7 of the chunk the status belongs to
+    correlation_id: &'a str,
+
+    // Stage that reports
+    stage: PipelineStage,
+
+    // Outcome of the stage
+    status: PipelineStatus,
+
+    // When the stage happened, UTC with milliseconds
+    timestamp: &'a str,
+
+    // Always null here, the database assigns the sequence
+    sequence: Option<u32>,
+
+    // Extra information, left out when there is none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<&'a D>,
+}
+
 // Publishes one status event to the status topic and waits for the gateway to confirm it
-pub async fn publish_status(
+// The details are any value that serializes, so a caller can pass a json! it already has or a struct
+pub async fn publish_status<D: Serialize + ?Sized>(
     transport: &Transport,
     status_topic: &str,
     correlation_id: &str,
     stage: PipelineStage,
     status: PipelineStatus,
-    details: Option<Value>,
+    details: Option<&D>,
 ) -> Result<(), String> {
-    let mut value = Map::new();
-    value.insert("eventId".into(), json!(Uuid::now_v7().to_string()));
-    value.insert("correlationId".into(), json!(correlation_id));
-    value.insert("stage".into(), json!(stage));
-    value.insert("status".into(), json!(status));
-    value.insert(
-        "timestamp".into(),
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-    );
-    value.insert("sequence".into(), Value::Null);
-
-    if let Some(details) = details {
-        value.insert("details".into(), details);
-    }
+    let event_id = Uuid::now_v7().to_string();
+    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
 
     transport
         .publish(PublishRequest {
-            topic: status_topic.to_string(),
-            key: Some(correlation_id.to_string()),
-            value: Value::Object(value),
-            headers: Default::default(),
+            topic: status_topic,
+            key: Some(correlation_id),
+            value: &StatusValue {
+                event_id: &event_id,
+                correlation_id,
+                stage,
+                status,
+                timestamp: &timestamp,
+                sequence: None,
+                details,
+            },
+            headers: &[],
         })
         .await
+}
+
+// The details of a FAILED status, borrowed from the caller
+#[derive(Serialize)]
+struct FailedDetails<'a> {
+    // What failed, in words
+    message: &'a str,
+
+    // Why it failed, cut to the longest allowed text
+    error: &'a str,
 }
 
 // Publishes a FAILED status for a failure and only logs when that publish fails too (SPEC section 8.5)
@@ -151,10 +214,10 @@ pub async fn try_publish_failed_status(
     message: &str,
     error: &str,
 ) {
-    let details = json!({
-        "message": message,
-        "error": error.chars().take(MAX_ERROR_LENGTH).collect::<String>(),
-    });
+    let details = FailedDetails {
+        message,
+        error: truncate_chars(error, MAX_ERROR_LENGTH),
+    };
 
     if let Err(publish_error) = publish_status(
         transport,
@@ -162,7 +225,7 @@ pub async fn try_publish_failed_status(
         correlation_id,
         PipelineStage::Failed,
         PipelineStatus::Failed,
-        Some(details),
+        Some(&details),
     )
     .await
     {
@@ -175,6 +238,8 @@ pub async fn try_publish_failed_status(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     // UUIDv7 ids used by the tests
@@ -293,5 +358,76 @@ mod tests {
         assert_eq!(json!(PipelineStatus::Started), "STARTED");
         assert_eq!(json!(PipelineStatus::Succeeded), "SUCCEEDED");
         assert_eq!(json!(PipelineStatus::Failed), "FAILED");
+    }
+
+    // The text names match the serialized names, so the database stores what the events carry
+    #[test]
+    fn text_names_match_the_serialized_names() {
+        let stages = [
+            PipelineStage::Received,
+            PipelineStage::AzureWriteStarted,
+            PipelineStage::AzureWriteSucceeded,
+            PipelineStage::ReadModelStarted,
+            PipelineStage::ReadModelSucceeded,
+            PipelineStage::Completed,
+            PipelineStage::Failed,
+        ];
+
+        for stage in stages {
+            assert_eq!(json!(stage), json!(stage.as_str()));
+        }
+
+        let statuses = [
+            PipelineStatus::Started,
+            PipelineStatus::Succeeded,
+            PipelineStatus::Failed,
+        ];
+
+        for status in statuses {
+            assert_eq!(json!(status), json!(status.as_str()));
+        }
+    }
+
+    // The status event writes every field with the names of the contract and a null sequence
+    #[test]
+    fn status_value_serializes_with_contract_names() {
+        let value = json!(StatusValue {
+            event_id: "e1",
+            correlation_id: "c1",
+            stage: PipelineStage::AzureWriteStarted,
+            status: PipelineStatus::Started,
+            timestamp: "2026-11-18T10:00:00.000Z",
+            sequence: None,
+            details: Some(&json!({ "recordCount": 2 })),
+        });
+
+        assert_eq!(
+            value,
+            json!({
+                "eventId": "e1",
+                "correlationId": "c1",
+                "stage": "AZURE_WRITE_STARTED",
+                "status": "STARTED",
+                "timestamp": "2026-11-18T10:00:00.000Z",
+                "sequence": null,
+                "details": { "recordCount": 2 },
+            })
+        );
+    }
+
+    // Details are left out of the event when there are none
+    #[test]
+    fn status_value_leaves_out_missing_details() {
+        let value = json!(StatusValue::<Value> {
+            event_id: "e1",
+            correlation_id: "c1",
+            stage: PipelineStage::Received,
+            status: PipelineStatus::Succeeded,
+            timestamp: "2026-11-18T10:00:00.000Z",
+            sequence: None,
+            details: None,
+        });
+
+        assert!(value.get("details").is_none());
     }
 }

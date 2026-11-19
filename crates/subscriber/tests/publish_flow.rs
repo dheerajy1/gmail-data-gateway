@@ -47,18 +47,27 @@ fn stub(fail: bool) -> (Arc<Transport>, Frames) {
     (transport, frames)
 }
 
+// The business payload every failure test republishes
+fn payload() -> Value {
+    json!({ "correlationId": "c1", "records": ["x"] })
+}
+
 // A failure context for the write stage with the given retry count
-fn context(transport: &Transport, retry_count: u32) -> FailureContext<'_> {
+fn context<'a>(
+    transport: &'a Transport,
+    payload: &'a Value,
+    retry_count: u32,
+) -> FailureContext<'a> {
     FailureContext {
         transport,
-        stage_topic: "t-write".to_string(),
-        dlq_topic: "t-write-dlq".to_string(),
-        payload: json!({ "correlationId": "c1", "records": ["x"] }),
-        correlation_id: "c1".to_string(),
+        stage_topic: "t-write",
+        dlq_topic: "t-write-dlq",
+        payload,
+        correlation_id: "c1",
         current_retry_count: retry_count,
-        failure_reason: "boom".to_string(),
+        failure_reason: "boom",
         original_partition: Some(2),
-        original_offset: Some("99".to_string()),
+        original_offset: Some("99"),
     }
 }
 
@@ -72,8 +81,9 @@ fn recorded(frames: &Frames) -> Vec<Value> {
 async fn retries_republish_to_the_same_topic() {
     for count in 0..3u32 {
         let (transport, frames) = stub(false);
+        let payload = payload();
 
-        let action = publish_retry_or_dlq(context(&transport, count)).await;
+        let action = publish_retry_or_dlq(context(&transport, &payload, count)).await;
 
         assert_eq!(action, Ok(FailureAction::Retry));
 
@@ -81,10 +91,7 @@ async fn retries_republish_to_the_same_topic() {
 
         assert_eq!(frame["topic"], "t-write");
         assert_eq!(frame["key"], "c1");
-        assert_eq!(
-            frame["value"],
-            json!({ "correlationId": "c1", "records": ["x"] })
-        );
+        assert_eq!(frame["value"], payload);
         assert_eq!(
             frame["headers"],
             json!({ "x-jobs-retry-count": (count + 1).to_string() })
@@ -97,8 +104,9 @@ async fn retries_republish_to_the_same_topic() {
 async fn dead_letter_carries_the_failure_headers() {
     for count in [3u32, 5] {
         let (transport, frames) = stub(false);
+        let payload = payload();
 
-        let action = publish_retry_or_dlq(context(&transport, count)).await;
+        let action = publish_retry_or_dlq(context(&transport, &payload, count)).await;
 
         assert_eq!(action, Ok(FailureAction::DeadLetter));
 
@@ -106,6 +114,7 @@ async fn dead_letter_carries_the_failure_headers() {
 
         assert_eq!(frame["topic"], "t-write-dlq");
         assert_eq!(frame["key"], "c1");
+        assert_eq!(frame["value"], payload);
         assert_eq!(
             frame["headers"],
             json!({
@@ -124,10 +133,11 @@ async fn dead_letter_carries_the_failure_headers() {
 #[tokio::test]
 async fn dead_letter_leaves_out_unknown_partition_and_offset() {
     let (transport, frames) = stub(false);
+    let payload = payload();
 
-    let mut ctx = context(&transport, 3);
+    let mut ctx = context(&transport, &payload, 3);
     ctx.original_partition = None;
-    ctx.original_offset = Some(String::new());
+    ctx.original_offset = Some("");
 
     assert_eq!(
         publish_retry_or_dlq(ctx).await,
@@ -144,9 +154,11 @@ async fn dead_letter_leaves_out_unknown_partition_and_offset() {
 #[tokio::test]
 async fn dead_letter_cuts_the_reason_to_500_characters() {
     let (transport, frames) = stub(false);
+    let payload = payload();
+    let long_reason = "é".repeat(600);
 
-    let mut ctx = context(&transport, 3);
-    ctx.failure_reason = "é".repeat(600);
+    let mut ctx = context(&transport, &payload, 3);
+    ctx.failure_reason = &long_reason;
 
     assert_eq!(
         publish_retry_or_dlq(ctx).await,
@@ -166,8 +178,9 @@ async fn dead_letter_cuts_the_reason_to_500_characters() {
 async fn publish_failure_is_returned() {
     for count in [0u32, 3] {
         let (transport, _frames) = stub(true);
+        let payload = payload();
 
-        let action = publish_retry_or_dlq(context(&transport, count)).await;
+        let action = publish_retry_or_dlq(context(&transport, &payload, count)).await;
 
         assert_eq!(action, Err("gateway said no".to_string()));
     }
@@ -185,7 +198,7 @@ async fn status_event_is_valid_and_complete() {
         correlation_id,
         PipelineStage::AzureWriteStarted,
         PipelineStatus::Started,
-        None,
+        None::<&Value>,
     )
     .await;
 
@@ -226,7 +239,7 @@ async fn each_status_event_gets_a_new_event_id() {
             correlation_id,
             PipelineStage::Received,
             PipelineStatus::Started,
-            Some(json!({ "records": 1 })),
+            Some(&json!({ "records": 1 })),
         )
         .await;
 

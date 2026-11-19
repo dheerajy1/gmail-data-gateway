@@ -290,10 +290,10 @@ async fn publish_is_confirmed_by_the_gateway() {
     let result = event
         .transport
         .publish(PublishRequest {
-            topic: "t-status".to_string(),
-            key: Some("c1".to_string()),
-            value: json!({ "a": 1 }),
-            headers: HashMap::from([("x-jobs-retry-count".to_string(), "1".to_string())]),
+            topic: "t-status",
+            key: Some("c1"),
+            value: &json!({ "a": 1 }),
+            headers: &[("x-jobs-retry-count", "1")],
         })
         .await;
 
@@ -322,10 +322,10 @@ async fn publish_error_carries_the_gateway_reason() {
     let result = event
         .transport
         .publish(PublishRequest {
-            topic: "t-status".to_string(),
+            topic: "t-status",
             key: None,
-            value: json!(1),
-            headers: HashMap::new(),
+            value: &json!(1),
+            headers: &[],
         })
         .await;
 

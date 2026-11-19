@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 // The write and read model procedures an event is processed by
@@ -131,27 +131,47 @@ impl<'a> JobsEvent<'a> {
     }
 }
 
-// Returns a copy of the payload with the Azure id range set, or without it when there is none
-// The payload keeps every other field exactly as it came
-pub fn with_azure_write(payload: &Value, range: Option<AzureWriteRange>) -> Result<Value, String> {
-    let mut next = payload.clone();
+// The payload as the next stage receives it: every field as it came, with the Azure id range set or removed
+// It only borrows the payload, so writing it into a frame copies no field
+pub struct WithAzureWrite<'a> {
+    // The fields of the payload
+    fields: &'a Map<String, Value>,
 
-    let Some(object) = next.as_object_mut() else {
+    // The range to write, None leaves azureWrite out
+    range: Option<AzureWriteRange>,
+}
+
+impl Serialize for WithAzureWrite<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // No length is given, because the number of entries depends on the payload
+        let mut map = serializer.serialize_map(None)?;
+
+        // An old azureWrite is skipped here, the range of this stage replaces it
+        for (name, value) in self.fields {
+            if name != "azureWrite" {
+                map.serialize_entry(name, value)?;
+            }
+        }
+
+        if let Some(range) = &self.range {
+            map.serialize_entry("azureWrite", range)?;
+        }
+
+        map.end()
+    }
+}
+
+// Lends the payload with the Azure id range set, or without it when there is none
+// The payload itself is not changed, so the failure path still publishes it as it came
+pub fn with_azure_write(
+    payload: &Value,
+    range: Option<AzureWriteRange>,
+) -> Result<WithAzureWrite<'_>, String> {
+    let Some(fields) = payload.as_object() else {
         return Err("invalid jobs event: payload is not an object".to_string());
     };
 
-    match range {
-        Some(range) => {
-            let range = serde_json::to_value(range).map_err(|error| error.to_string())?;
-
-            object.insert("azureWrite".to_string(), range);
-        }
-        None => {
-            object.remove("azureWrite");
-        }
-    }
-
-    Ok(next)
+    Ok(WithAzureWrite { fields, range })
 }
 
 #[cfg(test)]
@@ -345,7 +365,20 @@ mod tests {
         assert!(JobsEvent::parse(&zero).is_err());
     }
 
-    // The range is added to a copy and the other fields stay
+    // Turns the lent payload into a Value, so the tests do not depend on the order of the keys
+    fn written(view: &WithAzureWrite<'_>) -> Value {
+        let Ok(text) = serde_json::to_string(view) else {
+            panic!("view should serialize");
+        };
+
+        let Ok(value) = serde_json::from_str(&text) else {
+            panic!("view should write json");
+        };
+
+        value
+    }
+
+    // The range is added and the other fields stay
     #[test]
     fn with_azure_write_adds_the_range() {
         let payload = valid();
@@ -360,8 +393,11 @@ mod tests {
             panic!("range should be added");
         };
 
+        let next = written(&next);
+
         assert_eq!(next["azureWrite"], json!({ "fromId": 1, "toId": 5 }));
         assert_eq!(next["correlationId"], payload["correlationId"]);
+        assert_eq!(next["records"], payload["records"]);
         assert!(payload.get("azureWrite").is_none());
     }
 
@@ -375,7 +411,45 @@ mod tests {
             panic!("range should be removed");
         };
 
-        assert!(next.get("azureWrite").is_none());
+        assert!(written(&next).get("azureWrite").is_none());
+
+        // The payload that was lent is not changed
+        assert!(payload.get("azureWrite").is_some());
+    }
+
+    // A new range replaces an old one
+    #[test]
+    fn with_azure_write_replaces_an_old_range() {
+        let mut payload = valid();
+        payload["azureWrite"] = json!({ "fromId": 1, "toId": 5 });
+
+        let Ok(next) = with_azure_write(
+            &payload,
+            Some(AzureWriteRange {
+                from_id: 7,
+                to_id: 9,
+            }),
+        ) else {
+            panic!("range should be replaced");
+        };
+
+        assert_eq!(
+            written(&next)["azureWrite"],
+            json!({ "fromId": 7, "toId": 9 })
+        );
+    }
+
+    // A field this subscriber does not know is passed on as it came
+    #[test]
+    fn with_azure_write_keeps_unknown_fields() {
+        let mut payload = valid();
+        payload["traceId"] = json!("t-1");
+
+        let Ok(next) = with_azure_write(&payload, None) else {
+            panic!("view should be built");
+        };
+
+        assert_eq!(written(&next)["traceId"], "t-1");
     }
 
     // A payload that is not an object is rejected

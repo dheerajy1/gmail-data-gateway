@@ -2,7 +2,7 @@
 
 Owns the **why** behind material decisions. The current resulting state lives in `SPEC.md`.
 
-Last updated: 2026-11-17
+Last updated: 2026-11-19
 
 ## Status legend
 
@@ -815,6 +815,18 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - Docker builds need BuildKit, and the containers run as uid 10001.
   - `Cargo.lock` does not change. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check.
 - **Affects:** `Cargo.toml` and every crate manifest, `src/app.rs`, `src/middleware/cors.rs`, `src/pages`, `src/openapi/mod.rs`, `src/components/health_parts.rs`, `src/features/v1/auth/jwt.rs`, `src/features/v1/extract_mails/reader.rs`, `crates/subscriber`, `docker`, `tests`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`, `docs/BUILD.md`.
+
+## D71: The shared improvements I66 to I81 are applied where they fit, with one jobs-only addition
+
+- **Status:** `DECIDED` (2026-11-19, you asked for a full audit of recordlog-api-rust and for every new improvement that also suits jobs to be applied here afterwards).
+- **Decision:** I66 to I72, I76, I77 and I81 are applied. I73, I74, I75, I78 and I79 are skipped, because jobs already has them (the fake gateway tests, `verify_password` with a dummy hash, no `Debug` or `Clone` on the login types, `from_pairs` with `describe_envy_error`, the server gate tests). I80 is skipped, because `tests/gateway.rs` reads the reply fields. One jobs-only entry is added: I68.1 (the next stage gets a borrowed view of the payload with the Azure range written in, instead of a copy of the payload). I65.2 and I65.3 are renumbered to I66 and I67 and S17.1 to S18, because the other project got the same changes, and S19 to S22 are added with the same numbers as the other project.
+- **Consequences:**
+  - `PublishRequest` borrows its topic, key, headers and value, so a caller keeps the value in a variable while it publishes. The tests in `crates/subscriber/tests` were changed to match.
+  - The read-model event is the write-model payload as it came, with `azureWrite` written after the other fields. A field the subscriber does not know is still passed on. The payload is not edited, so a failed publish still retries the original event (I22).
+  - The handlers get the topic names from `Topics` and no longer read the env for every event. Log lines and log targets are the same as before.
+  - `Cargo.lock` does not change. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. Both Docker images must be built by hand.
+  - D70 keeps the old numbers I65.2, I65.3 and S17.1, because it records what was true then.
+- **Affects:** `crates/subscriber` (`transport.rs`, `status.rs`, `failure.rs`, `event.rs`, `text.rs`, `lib.rs`, `main.rs`, `handlers`, `tests`), `src/features/v1/health/service.rs`, `src/components/health_parts.rs`, `src/errors/panic.rs`, `crates/jobs-azure/src/lib.rs`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`, `docs/DECISIONS.md`, `docs/BUILD.md`.
 
 ---
 

@@ -5,6 +5,15 @@ use bb8_tiberius::ConnectionManager;
 use jobs_env::env;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 
+// Most connections one pool opens
+const MAX_CONNECTIONS: u32 = 5;
+
+// A connection that stays unused this long is closed
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+// Longest a caller waits for a free connection, long enough for an Azure SQL serverless database to wake up
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(90);
+
 // Pool of Azure SQL connections
 pub type AzurePool = Pool<ConnectionManager>;
 
@@ -21,10 +30,10 @@ fn build_pool(user: &str, password: &str) -> AzurePool {
     config.application_name("jobs-api-gateway");
 
     Pool::builder()
-        .max_size(5)
+        .max_size(MAX_CONNECTIONS)
         .min_idle(Some(0))
-        .idle_timeout(Some(Duration::from_secs(120)))
-        .connection_timeout(Duration::from_secs(90))
+        .idle_timeout(Some(IDLE_TIMEOUT))
+        .connection_timeout(CONNECTION_TIMEOUT)
         .build_unchecked(ConnectionManager::new(config))
 }
 

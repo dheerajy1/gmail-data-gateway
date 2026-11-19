@@ -77,6 +77,7 @@ impl fmt::Display for Grouped {
         let mut rest = self.0;
 
         loop {
+            // The rest of a division by 10 is below 10, so it always fits in a u8
             digits[count] = b'0' + (rest % 10) as u8;
             rest /= 10;
             count += 1;
