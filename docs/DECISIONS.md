@@ -824,7 +824,7 @@ Nothing in this file has been compiled or run. Everything marked as read was rea
   - `PublishRequest` borrows its topic, key, headers and value, so a caller keeps the value in a variable while it publishes. The tests in `crates/subscriber/tests` were changed to match.
   - The read-model event is the write-model payload as it came, with `azureWrite` written after the other fields. A field the subscriber does not know is still passed on. The payload is not edited, so a failed publish still retries the original event (I22).
   - The handlers get the topic names from `Topics` and no longer read the env for every event. Log lines and log targets are the same as before.
-  - `Cargo.lock` does not change. Nothing of this pass was compiled where it was written, so `cargo verify` is the first check. Both Docker images must be built by hand.
+  - `Cargo.lock` does not change. `cargo verify` passes, and the subscriber image was built and started by hand. The API image was not built.
   - D70 keeps the old numbers I65.2, I65.3 and S17.1, because it records what was true then.
 - **Affects:** `crates/subscriber` (`transport.rs`, `status.rs`, `failure.rs`, `event.rs`, `text.rs`, `lib.rs`, `main.rs`, `handlers`, `tests`), `src/features/v1/health/service.rs`, `src/components/health_parts.rs`, `src/errors/panic.rs`, `crates/jobs-azure/src/lib.rs`, `docs/rust-improvements.md`, `docs/CODING-STANDARDS.md`, `docs/DECISIONS.md`, `docs/BUILD.md`.
 

@@ -932,11 +932,11 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **After**: the build step uses BuildKit cache mounts for `/usr/local/cargo/registry` and `/app/target`, runs `cargo build --release --locked`, and copies the binary out in the same `RUN`, because a cache mount is not part of the image. The final stage creates the system user `app` (uid 10001, no home, no login shell) and runs the binary as that user. `docs/BUILD.md` section 6 names BuildKit.
 
-**Detail**: BuildKit is the default builder since Docker 23.0. Neither process writes files, so the unprivileged user needs no writable folder (checked in `src` and `crates`). The first build after this change is as slow as before, and later builds are faster. The size of the gain was not measured. The `Dockerfile` of the API was not built, as with I50. `Dockerfile.subscriber` must be built and started by hand once. The other project got the same change on 2026-11-19, so this entry was I65.3 until then.
+**Detail**: BuildKit is the default builder since Docker 23.0. Neither process writes files, so the unprivileged user needs no writable folder (checked in `src` and `crates`). The first build after this change is as slow as before, and later builds are faster. The size of the gain was not measured. The `Dockerfile` of the API was not built, as with I50. `Dockerfile.subscriber` was built and started by hand afterwards (see Check). The other project got the same change on 2026-11-19, so this entry was I65.3 until then.
 
 **Why**: a build that reuses its work is faster to repeat, `--locked` makes the image match the lock file, and a process that does not need root should not have it.
 
-**Check**: `cargo verify` passes. Build the subscriber image and start the container by hand.
+**Check**: `cargo verify` passes. The subscriber image was built with `cargo docker-build` and started with `cargo docker-up` by hand. The API `Dockerfile` was not built.
 
 **Rule**: none.
 
@@ -1030,7 +1030,7 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 **Skipped in jobs-api-gateway-rust.**
 
-**Why it does not apply**: jobs already has it. `crates/subscriber/src/lib.rs` exposes the modules, and `tests/gateway_ws.rs` starts a fake gateway on a local port (with `axum`'s `ws` feature in the dev-dependencies, where the other project uses `tokio-tungstenite` on the server side to keep `Cargo.lock` unchanged) and `tests/publish_flow.rs` uses a stub gateway. The subscriber tests went from 71 to 88 in this pass (counted by reading), because of the new frame, text, status, view and failure-path tests.
+**Why it does not apply**: jobs already has it. `crates/subscriber/src/lib.rs` exposes the modules, and `tests/gateway_ws.rs` starts a fake gateway on a local port (with `axum`'s `ws` feature in the dev-dependencies, where the other project uses `tokio-tungstenite` on the server side to keep `Cargo.lock` unchanged) and `tests/publish_flow.rs` uses a stub gateway. The subscriber tests went from 71 to 88 in this pass, all passing, because of the new frame, text, status, view and failure-path tests.
 
 **Revisit when**: never, it is already true here.
 
@@ -1133,9 +1133,9 @@ Changes we agreed on in recordlog-api, written so they can be reused on another 
 
 ## Summary of the 2026-11-19 pass
 
-- Nothing in this pass was compiled where it was written (no network, no registry). Every changed file was formatted with `rustfmt --edition 2024` and read line by line, so `cargo verify` and a Docker build by hand are the first real check. `Cargo.lock` does not change, because no dependency was added or removed.
+- This pass was written without compiling (no network, no registry), with every changed file formatted by `rustfmt --edition 2024` and read line by line. After that `cargo verify` passes, and `cargo build-preview`, `cargo dev`, `cargo preview`, `cargo build-prod`, `cargo start` and the subscriber Docker image were run by hand. `Cargo.lock` does not change, because no dependency was added or removed.
 - Allocations removed, all reasoned and none measured: the topic, key, header and `Map` copies of every publish (I68), the whole payload copy for the read-model publish, at least 1,000 `String`s for a chunk of 100 mails (I68.1), the owned failure context and its topic, id and offset copies (I69), two `String`s and two `Value`s per status event for the stage and status names (I70), one `String` per cut text (I71), the topic clones from `env()` per event (I72) and the owned panic text (I77).
-- Tests: the subscriber crate went from 71 to 88 tests, counted by reading. The new ones cover the frames, `truncate_chars`, the stage and status names, the status event struct, the payload view and the failure path of the handlers.
+- Tests: the subscriber crate went from 71 to 88 tests (73 unit tests, 9 in `publish_flow.rs` and 6 in `gateway_ws.rs`), all passing. The new ones cover the frames, `truncate_chars`, the stage and status names, the status event struct, the payload view and the failure path of the handlers.
 - Applied from the other project: I66 to I72, I76, I77 and I81. Jobs-only: I68.1. Already here: I73, I74, I75, I78, I79 and I82. Skipped: I80, because a test reads the reply fields.
 - Renumbered: I65.2 is now I66, I65.3 is now I67 and S17.1 is now S18, because the other project got the same changes. Older decisions keep the old numbers, because they record what was true then.
 - Skipped on purpose: rate limiting for the login (I74), and moving the `reqwest` client `expect` out of its `LazyLock`, because a bug at start-up is a panic by S7.
